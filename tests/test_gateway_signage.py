@@ -583,6 +583,445 @@ class GatewaySignageTests(unittest.TestCase):
         )
 
 
+    def test_materialised_state_after_construction(self):
+
+        signage = self.create_signage()
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        self.assertTrue(
+            signage.is_visible
+        )
+
+
+    def test_materialised_state_after_destruction(self):
+
+        signage = self.create_signage()
+
+        signage.destroy()
+
+        self.assertFalse(
+            signage.is_materialised
+        )
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+
+    def test_materialised_state_after_recreation(self):
+
+        signage = self.create_signage()
+
+        signage.destroy()
+
+        signage.create()
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        self.assertTrue(
+            signage.is_visible
+        )
+
+        self.assertEqual(
+            signage.node.getNumChildren(),
+            3
+        )
+
+
+    def test_hide_preserves_materialisation(self):
+
+        signage = self.create_signage()
+
+        signage.hide()
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+        self.assertTrue(
+            signage.node.isHidden()
+        )
+
+
+    def test_show_restores_visibility(self):
+
+        signage = self.create_signage()
+
+        signage.hide()
+
+        signage.show()
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        self.assertTrue(
+            signage.is_visible
+        )
+
+
+    def test_visibility_changes_preserve_resources(self):
+
+        signage = self.create_signage()
+
+        original_node = signage.node
+
+        original_header_texture = (
+            signage.header_texture
+        )
+
+        original_top_texture = (
+            signage.top_texture
+        )
+
+        signage.hide()
+
+        signage.show()
+
+        self.assertIs(
+            signage.node,
+            original_node
+        )
+
+        self.assertIs(
+            signage.header_texture,
+            original_header_texture
+        )
+
+        self.assertIs(
+            signage.top_texture,
+            original_top_texture
+        )
+
+        self.assertEqual(
+            signage.node.getNumChildren(),
+            3
+        )
+
+
+    def test_repeated_visibility_changes(self):
+
+        signage = self.create_signage()
+
+        for index in range(5):
+
+            signage.hide()
+
+            signage.hide()
+
+            self.assertFalse(
+                signage.is_visible
+            )
+
+            signage.show()
+
+            signage.show()
+
+            self.assertTrue(
+                signage.is_visible
+            )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            1
+        )
+
+        self.assertEqual(
+            signage.node.getNumChildren(),
+            3
+        )
+
+
+    def test_parent_visibility_is_inherited(self):
+
+        signage = self.create_signage()
+
+        self.root.hide()
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+        self.root.show()
+
+        self.assertTrue(
+            signage.is_visible
+        )
+
+
+    def test_show_does_not_override_hidden_parent(self):
+
+        signage = self.create_signage()
+
+        signage.hide()
+
+        self.root.hide()
+
+        signage.show()
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+        self.root.show()
+
+        self.assertTrue(
+            signage.is_visible
+        )
+
+
+    def test_hidden_signage_remains_hidden_after_parent_show(self):
+
+        signage = self.create_signage()
+
+        signage.hide()
+
+        self.root.hide()
+
+        self.root.show()
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+
+    def test_visibility_operations_after_destruction(self):
+
+        signage = self.create_signage()
+
+        signage.destroy()
+
+        signage.show()
+
+        signage.hide()
+
+        self.assertFalse(
+            signage.is_materialised
+        )
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+        self.assertIsNone(
+            signage.node
+        )
+
+        self.assertIsNone(
+            signage.header_texture
+        )
+
+        self.assertIsNone(
+            signage.top_texture
+        )
+
+
+    def test_destroy_hidden_signage(self):
+
+        signage = self.create_signage()
+
+        signage.hide()
+
+        signage.destroy()
+
+        self.assertFalse(
+            signage.is_materialised
+        )
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            0
+        )
+
+        self.assertIsNone(
+            signage.header_texture
+        )
+
+        self.assertIsNone(
+            signage.top_texture
+        )
+
+
+    def test_recreation_replaces_texture_resources(self):
+
+        signage = self.create_signage()
+
+        original_header_texture = (
+            signage.header_texture
+        )
+
+        original_top_texture = (
+            signage.top_texture
+        )
+
+        signage.destroy()
+
+        signage.create()
+
+        self.assertIsNot(
+            signage.header_texture,
+            original_header_texture
+        )
+
+        self.assertIsNot(
+            signage.top_texture,
+            original_top_texture
+        )
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+
+    def test_drive_signage_recreation(self):
+
+        metadata = self.create_drive_metadata()
+
+        signage = self.create_signage(
+            metadata=metadata
+        )
+
+        signage.destroy()
+
+        signage.create()
+
+        self.assertIs(
+            signage.metadata,
+            metadata
+        )
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        generator = (
+            signage.create_texture_generator()
+        )
+
+        self.assertIs(
+            type(generator),
+            DriveGatewayMetadataTexture
+        )
+
+        self.assertEqual(
+            signage.node.getNumChildren(),
+            3
+        )
+
+
+    def test_failed_recreation_releases_resources(self):
+
+        signage = self.create_signage()
+
+        with patch.object(
+
+            GatewayMetadataTexture,
+
+            "create_top_texture",
+
+            side_effect=RuntimeError(
+                "Top texture creation failed."
+            )
+
+        ):
+
+            with self.assertRaisesRegex(
+
+                RuntimeError,
+
+                "Top texture creation failed"
+            ):
+
+                signage.create()
+
+        self.assertFalse(
+            signage.is_materialised
+        )
+
+        self.assertFalse(
+            signage.is_visible
+        )
+
+        self.assertIsNone(
+            signage.node
+        )
+
+        self.assertIsNone(
+            signage.header_texture
+        )
+
+        self.assertIsNone(
+            signage.top_texture
+        )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            0
+        )
+
+
+    def test_recovery_after_failed_recreation(self):
+
+        signage = self.create_signage()
+
+        with patch.object(
+
+            GatewaySignage,
+
+            "create_top_panel",
+
+            side_effect=RuntimeError(
+                "Panel creation failed."
+            )
+
+        ):
+
+            with self.assertRaises(RuntimeError):
+
+                signage.create()
+
+        signage.create()
+
+        self.assertTrue(
+            signage.is_materialised
+        )
+
+        self.assertTrue(
+            signage.is_visible
+        )
+
+        self.assertEqual(
+            signage.node.getNumChildren(),
+            3
+        )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            1
+        )
+
+
 if __name__ == "__main__":
 
     unittest.main(

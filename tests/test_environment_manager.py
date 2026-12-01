@@ -194,6 +194,161 @@ class EnvironmentManagerTests(unittest.TestCase):
         self.assert_no_pending_replacement()
 
 
+    def test_initial_retirement_state(self):
+
+        self.assertFalse(
+            self.manager.destruction_started
+        )
+
+        self.assertEqual(
+
+            self.manager.retired_environment_count,
+
+            0
+        )
+
+        self.assertEqual(
+
+            self.manager.get_retired_environments(),
+
+            ()
+        )
+
+
+
+    def test_finalise_retains_failed_environment(self):
+
+        first = self.load_first_environment()
+
+        replacement = self.prepare_second_environment()
+
+        self.manager.commit_replacement()
+
+        first.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            result = self.manager.finalise_replacement()
+
+            self.assertIs(
+
+                result,
+
+                replacement
+            )
+
+            self.assertIs(
+
+                self.manager.active_environment,
+
+                replacement
+            )
+
+            self.assertTrue(
+                replacement.is_visible
+            )
+
+            self.assertFalse(
+                first.destroyed
+            )
+
+            self.assertTrue(
+                first.destruction_started
+            )
+
+            self.assertFalse(
+                first.is_visible
+            )
+
+            self.assertTrue(
+                first.container.isHidden()
+            )
+
+            self.assertFalse(
+                first.container.isEmpty()
+            )
+
+            self.assertEqual(
+
+                self.manager.get_retired_environments(),
+
+                (first,)
+            )
+
+            self.assert_no_pending_replacement()
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+
+
+    def test_rollback_retains_failed_environment(self):
+
+        first = self.load_first_environment()
+
+        replacement = self.prepare_second_environment()
+
+        self.manager.commit_replacement()
+
+        replacement.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            result = self.manager.rollback_replacement()
+
+            self.assertIs(
+
+                result,
+
+                first
+            )
+
+            self.assertIs(
+
+                self.manager.active_environment,
+
+                first
+            )
+
+            self.assertTrue(
+                first.is_visible
+            )
+
+            self.assertFalse(
+                replacement.destroyed
+            )
+
+            self.assertTrue(
+                replacement.destruction_started
+            )
+
+            self.assertFalse(
+                replacement.is_visible
+            )
+
+            self.assertTrue(
+                replacement.container.isHidden()
+            )
+
+            self.assertEqual(
+
+                self.manager.get_retired_environments(),
+
+                (replacement,)
+            )
+
+            self.assert_no_pending_replacement()
+
+        finally:
+
+            replacement.renderer.destroy.side_effect = None
+
+
     def test_manager_node_parent(self):
 
         self.assertEqual(
@@ -204,6 +359,72 @@ class EnvironmentManagerTests(unittest.TestCase):
         )
 
 
+    def test_retry_retired_environment(self):
+
+        first = self.load_first_environment()
+
+        first.renderer.destroy.side_effect = [
+
+            RuntimeError("Renderer destruction failed."),
+
+            None
+        ]
+
+        try:
+
+            replacement = self.manager.load_environment(
+                self.second_location
+            )
+
+            self.assertEqual(
+
+                self.manager.retired_environment_count,
+
+                1
+            )
+
+            released_count = (
+                self.manager.retry_retired_environments()
+            )
+
+            self.assertEqual(
+
+                released_count,
+
+                1
+            )
+
+            self.assertTrue(
+                first.destroyed
+            )
+
+            self.assertTrue(
+                first.container.isEmpty()
+            )
+
+            self.assertEqual(
+
+                self.manager.retired_environment_count,
+
+                0
+            )
+
+            self.assertEqual(
+
+                first.renderer.destroy.call_count,
+
+                2
+            )
+
+            self.assertTrue(
+                replacement.is_visible
+            )
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+
     def test_factories_retained(self):
 
         self.assertEqual(
@@ -212,6 +433,380 @@ class EnvironmentManagerTests(unittest.TestCase):
 
             self.factories
         )
+
+
+    def test_preparation_retries_retired_environments(self):
+
+        first = self.load_first_environment()
+
+        first.renderer.destroy.side_effect = [
+
+            RuntimeError("Renderer destruction failed."),
+
+            None
+        ]
+
+        try:
+
+            second = self.manager.load_environment(
+                self.second_location
+            )
+
+            self.assertEqual(
+
+                self.manager.retired_environment_count,
+
+                1
+            )
+
+            replacement = self.manager.prepare_environment(
+                self.hub_location
+            )
+
+            self.assertTrue(
+                first.destroyed
+            )
+
+            self.assertEqual(
+
+                self.manager.retired_environment_count,
+
+                0
+            )
+
+            self.assertTrue(
+                second.is_visible
+            )
+
+            self.assertFalse(
+                replacement.is_visible
+            )
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+
+    def test_persistent_cleanup_failure_allows_navigation(self):
+
+        first = self.load_first_environment()
+
+        first.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            second = self.manager.load_environment(
+                self.second_location
+            )
+
+            third = self.manager.load_environment(
+                self.hub_location
+            )
+
+            self.assertIs(
+
+                self.manager.active_environment,
+
+                third
+            )
+
+            self.assertTrue(
+                third.is_visible
+            )
+
+            self.assertTrue(
+                second.destroyed
+            )
+
+            self.assertFalse(
+                first.destroyed
+            )
+
+            self.assertFalse(
+                first.is_visible
+            )
+
+            self.assertEqual(
+
+                self.manager.get_retired_environments(),
+
+                (first,)
+            )
+
+            self.assertEqual(
+
+                first.renderer.destroy.call_count,
+
+                2
+            )
+
+            self.assert_no_pending_replacement()
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+
+    def test_duplicate_retirement_prevented(self):
+
+        first = self.load_first_environment()
+
+        first.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            self.manager.load_environment(
+                self.second_location
+            )
+
+            self.manager.retry_retired_environments()
+
+            self.manager.retry_retired_environments()
+
+            self.assertEqual(
+
+                self.manager.get_retired_environments(),
+
+                (first,)
+            )
+
+            self.assertEqual(
+
+                first.renderer.destroy.call_count,
+
+                3
+            )
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+
+    def test_retired_environment_activation_rejected(self):
+
+        first = self.load_first_environment()
+
+        first.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            replacement = self.manager.load_environment(
+                self.second_location
+            )
+
+            with self.assertRaises(RuntimeError):
+
+                self.manager.activate_environment(
+                    first
+                )
+
+            self.assertIs(
+
+                self.manager.active_environment,
+
+                replacement
+            )
+
+            self.assertTrue(
+                replacement.is_visible
+            )
+
+            self.assertFalse(
+                first.is_visible
+            )
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+
+    def test_manager_destruction_can_be_retried(self):
+
+        first = self.load_first_environment()
+
+        first.renderer.destroy.side_effect = (
+
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            with self.assertRaises(RuntimeError):
+
+                self.manager.destroy()
+
+            self.assertFalse(
+                self.manager.destroyed
+            )
+
+            self.assertTrue(
+                self.manager.destruction_started
+            )
+
+            self.assertFalse(
+                self.manager.has_active_environment
+            )
+
+            self.assertIsNone(
+                self.manager.active_location
+            )
+
+            self.assertFalse(
+                self.manager.node.isEmpty()
+            )
+
+            self.assertEqual(
+
+                self.manager.get_retired_environments(),
+
+                (first,)
+            )
+
+            self.assert_no_pending_replacement()
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+        self.manager.destroy()
+
+        self.assertTrue(
+            self.manager.destroyed
+        )
+
+        self.assertTrue(
+            first.destroyed
+        )
+
+        self.assertTrue(
+            self.manager.node.isEmpty()
+        )
+
+        self.assertEqual(
+
+            self.manager.retired_environment_count,
+
+            0
+        )
+
+        self.assertEqual(
+
+            first.renderer.destroy.call_count,
+
+            2
+        )
+
+        self.manager.destroy()
+
+        self.assertEqual(
+
+            first.renderer.destroy.call_count,
+
+            2
+        )
+
+    def test_shutdown_releases_other_environments_after_failure(self):
+
+        first = self.load_first_environment()
+
+        replacement = self.prepare_second_environment()
+
+        first.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            with self.assertRaises(RuntimeError):
+
+                self.manager.destroy()
+
+            self.assertFalse(
+                first.destroyed
+            )
+
+            self.assertTrue(
+                replacement.destroyed
+            )
+
+            self.assertEqual(
+
+                self.manager.get_retired_environments(),
+
+                (first,)
+            )
+
+            self.assertFalse(
+                self.manager.destroyed
+            )
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+
+        self.manager.destroy()
+
+        self.assertTrue(
+            self.manager.destroyed
+        )
+
+        self.assertTrue(
+            first.destroyed
+        )
+
+        replacement.renderer.destroy.assert_called_once_with()
+
+
+
+    def test_navigation_rejected_after_failed_shutdown(self):
+
+        first = self.load_first_environment()
+
+        first.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            with self.assertRaises(RuntimeError):
+
+                self.manager.destroy()
+
+            with self.assertRaises(RuntimeError):
+
+                self.manager.prepare_environment(
+                    self.second_location
+                )
+
+            with self.assertRaises(RuntimeError):
+
+                self.manager.load_environment(
+                    self.second_location
+                )
+
+            with self.assertRaises(RuntimeError):
+
+                self.manager.reload_environment()
+
+            self.assertEqual(
+
+                self.manager.get_directory_gateways(),
+
+                ()
+            )
+
+            self.directory_factory.create.assert_called_once()
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
+    
 
 
     def test_factory_dictionary_copied(self):
@@ -1146,24 +1741,71 @@ class EnvironmentManagerTests(unittest.TestCase):
             "Renderer destruction failed."
         )
 
-        with self.assertLogs(
+        try:
 
-            self.manager.logger,
+            with self.assertLogs(
 
-            level="ERROR"
-        ):
+                self.manager.logger,
 
-            self.manager.finalise_replacement()
+                level="ERROR"
+            ):
 
-        self.assertTrue(
-            replacement.is_visible
-        )
+                result = self.manager.finalise_replacement()
 
-        self.assertTrue(
-            first.container.isEmpty()
-        )
+            self.assertIs(
 
-        self.assert_no_pending_replacement()
+                result,
+
+                replacement
+            )
+
+            self.assertIs(
+
+                self.manager.active_environment,
+
+                replacement
+            )
+
+            self.assertTrue(
+                replacement.is_visible
+            )
+
+            self.assertFalse(
+                first.container.isEmpty()
+            )
+
+            self.assertTrue(
+                first.container.isHidden()
+            )
+
+            self.assertFalse(
+                first.destroyed
+            )
+
+            self.assertTrue(
+                first.destruction_started
+            )
+
+            self.assertFalse(
+                first.is_materialised
+            )
+
+            self.assertFalse(
+                first.is_visible
+            )
+
+            self.assertEqual(
+
+                self.manager.get_retired_environments(),
+
+                (first,)
+            )
+
+            self.assert_no_pending_replacement()
+
+        finally:
+
+            first.renderer.destroy.side_effect = None
 
 
     def test_gateways_without_active_environment(self):

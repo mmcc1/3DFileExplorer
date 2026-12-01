@@ -405,15 +405,53 @@ class DriveHubEnvironmentTests(unittest.TestCase):
         self.renderer.destroy.assert_called_once_with()
 
 
-    def test_destroy_removes_container_on_renderer_failure(self):
+    def test_destroy_retains_container_on_renderer_failure(self):
+
+        original_destroy = self.renderer.destroy.side_effect
 
         self.renderer.destroy.side_effect = RuntimeError(
             "Renderer destruction failed."
         )
 
-        with self.assertRaises(RuntimeError):
+        try:
 
-            self.environment.destroy()
+            with self.assertRaises(RuntimeError):
+
+                self.environment.destroy()
+
+            self.assertFalse(
+                self.container.isEmpty()
+            )
+
+            self.assertTrue(
+                self.container.isHidden()
+            )
+
+            self.assertFalse(
+                self.environment.destroyed
+            )
+
+            self.assertFalse(
+                self.environment.is_visible
+            )
+
+            self.assertIs(
+                self.environment.renderer,
+                self.renderer
+            )
+
+            self.assertIs(
+                self.environment.container,
+                self.container
+            )
+
+        finally:
+
+            self.renderer.destroy.side_effect = (
+                original_destroy
+            )
+
+        self.environment.destroy()
 
         self.assertTrue(
             self.container.isEmpty()
@@ -421,6 +459,15 @@ class DriveHubEnvironmentTests(unittest.TestCase):
 
         self.assertTrue(
             self.environment.destroyed
+        )
+
+        self.assertFalse(
+            self.environment.is_materialised
+        )
+
+        self.assertEqual(
+            self.renderer.destroy.call_count,
+            2
         )
 
 

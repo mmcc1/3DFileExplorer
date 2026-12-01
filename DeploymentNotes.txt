@@ -8,7 +8,12 @@ python -m pip install -r requirements.txt
 
 4. Run the app:
 
+Old Renderer (Slow)
 python app.py
+
+New Renderer (Fast)
+python app.py --batched --batched-gateways --dynamic-signage --dynamic-metadata
+
 
 
 Command	                            Starting environment
@@ -33,10 +38,3 @@ F	                    Toggle navigation mode (walk/fly)
 R	                    Reset camera to environment overview
 B	                    Toggle bloom
 Esc	                    Release mouse
-
-
-Important Note:
-
-The current version does not have an incremental loader for large directories.
-Upon entering such a directory (i.e. C:\Windows\System32), the application will
-appear to freeze.  Give it a minute or two and everything will appear.

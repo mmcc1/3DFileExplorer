@@ -26,6 +26,18 @@ from filesystem.directory_enumeration_error import (
 
 from rendering.environment_renderer import EnvironmentRenderer
 
+from functools import partial
+
+from base_explorer_app import BaseExplorerApp
+
+from filesystem.synthetic_filesystem import SyntheticFilesystem
+
+from rendering.file_rendering_mode import FileRenderingMode
+
+from rendering.gateway_structure_rendering_mode import (
+    GatewayStructureRenderingMode
+)
+
 
 class DirectoryEnvironmentFactoryTests(unittest.TestCase):
 
@@ -86,6 +98,64 @@ class DirectoryEnvironmentFactoryTests(unittest.TestCase):
 
             renderer_factory=self.renderer_factory
         )
+
+
+    def configure_real_renderer(
+        self,
+        file_rendering_mode,
+        gateway_structure_rendering_mode=(
+            GatewayStructureRenderingMode.INDIVIDUAL
+        ),
+        include_gateways=False
+    ):
+
+        filesystem = SyntheticFilesystem(
+            seed=42
+        )
+
+        files = filesystem.create_files(
+            20
+        )
+
+        gateway_items = ()
+
+        if include_gateways:
+
+            gateway_items = filesystem.create_gateways(
+                count=6,
+                include_parent=True,
+                include_drive=False
+            )
+
+        layout_engine = (
+            BaseExplorerApp.create_layout_engine(
+                None
+            )
+        )
+
+        self.layout = layout_engine.create_layout(
+
+            files=files,
+
+            gateway_items=gateway_items
+        )
+
+        self.builder.build.return_value = (
+            self.layout
+        )
+
+        self.factory.renderer_factory = partial(
+
+            EnvironmentRenderer,
+
+            file_rendering_mode=file_rendering_mode,
+
+            gateway_structure_rendering_mode=(
+                gateway_structure_rendering_mode
+            )
+        )
+
+        return files
 
 
     def tearDown(self):
@@ -177,6 +247,580 @@ class DirectoryEnvironmentFactoryTests(unittest.TestCase):
         )
 
         return environment
+
+    def test_configured_individual_renderer(self):
+
+        files = self.configure_real_renderer(
+            FileRenderingMode.INDIVIDUAL
+        )
+
+        environment = self.create_environment()
+
+        renderer = environment.renderer
+
+        self.assertIsInstance(
+            renderer,
+            EnvironmentRenderer
+        )
+
+        self.assertEqual(
+            renderer.file_rendering_mode,
+            FileRenderingMode.INDIVIDUAL
+        )
+
+        self.assertTrue(
+            renderer.include_metadata_textures
+        )
+
+        self.assertEqual(
+            renderer.file_monolith_count,
+            len(files)
+        )
+
+        self.assertTrue(
+            environment.is_materialised
+        )
+
+        self.assertFalse(
+            environment.is_visible
+        )
+
+
+    def test_configured_batched_renderer(self):
+
+        files = self.configure_real_renderer(
+            FileRenderingMode.BATCHED
+        )
+
+        environment = self.create_environment()
+
+        renderer = environment.renderer
+
+        self.assertIsInstance(
+            renderer,
+            EnvironmentRenderer
+        )
+
+        self.assertEqual(
+            renderer.file_rendering_mode,
+            FileRenderingMode.BATCHED
+        )
+
+        self.assertFalse(
+            renderer.include_metadata_textures
+        )
+
+        self.assertTrue(
+            renderer.uses_batched_file_rendering
+        )
+
+        self.assertEqual(
+            renderer.file_monolith_count,
+            len(files)
+        )
+
+        self.assertTrue(
+            renderer.batched_file_renderer.is_materialised
+        )
+
+        self.assertTrue(
+            environment.is_materialised
+        )
+
+        self.assertFalse(
+            environment.is_visible
+        )
+
+
+    def test_configured_renderer_mode_preserved(self):
+
+        self.configure_real_renderer(
+            FileRenderingMode.BATCHED
+        )
+
+        first = self.create_environment()
+
+        second = self.create_environment()
+
+        self.assertIsNot(
+            first.renderer,
+            second.renderer
+        )
+
+        self.assertIsNot(
+            first.renderer.batched_file_renderer,
+            second.renderer.batched_file_renderer
+        )
+
+        for environment in (first, second):
+
+            self.assertEqual(
+                environment.renderer.file_rendering_mode,
+                FileRenderingMode.BATCHED
+            )
+
+            self.assertTrue(
+                environment.is_materialised
+            )
+
+
+    def test_configured_batched_renderer_destruction(self):
+
+        self.configure_real_renderer(
+            FileRenderingMode.BATCHED
+        )
+
+        environment = self.create_environment()
+
+        renderer = environment.renderer
+
+        batch = renderer.batched_file_renderer
+
+        environment.destroy()
+
+        self.assertTrue(
+            environment.destroyed
+        )
+
+        self.assertFalse(
+            renderer.is_materialised
+        )
+
+        self.assertFalse(
+            batch.is_materialised
+        )
+
+        self.assertIsNone(
+            renderer.batched_file_renderer
+        )
+
+        self.assertIsNone(
+            renderer.file_geometry_root
+        )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            0
+        )
+
+
+    def test_configured_batched_environments_are_independent(self):
+
+        files = self.configure_real_renderer(
+            FileRenderingMode.BATCHED
+        )
+
+        first = self.create_environment()
+
+        second = self.create_environment()
+
+        first.destroy()
+
+        self.assertTrue(
+            first.destroyed
+        )
+
+        self.assertFalse(
+            second.destroyed
+        )
+
+        self.assertTrue(
+            second.is_materialised
+        )
+
+        self.assertTrue(
+            second.renderer.batched_file_renderer.is_materialised
+        )
+
+        self.assertEqual(
+            second.renderer.file_monolith_count,
+            len(files)
+        )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            1
+        )
+
+
+    def test_default_gateway_structure_rendering_mode(self):
+
+        self.configure_real_renderer(
+            FileRenderingMode.INDIVIDUAL
+        )
+
+        environment = self.create_environment()
+
+        renderer = environment.renderer
+
+        self.assertEqual(
+
+            renderer.gateway_structure_rendering_mode,
+
+            GatewayStructureRenderingMode.INDIVIDUAL
+        )
+
+        self.assertIsNone(
+            renderer.gateway_structure_renderer
+        )
+
+
+    def test_configured_individual_gateway_renderer(self):
+
+        self.configure_real_renderer(
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            include_gateways=True
+        )
+
+        environment = self.create_environment()
+
+        renderer = environment.renderer
+
+        self.assertFalse(
+            renderer.uses_batched_gateway_structure_rendering
+        )
+
+        self.assertIsNone(
+            renderer.gateway_structure_renderer
+        )
+
+        self.assertEqual(
+            renderer.directory_gateway_count,
+            7
+        )
+
+        for gateway in environment.get_directory_gateways():
+
+            self.assertTrue(
+                gateway.include_structure
+            )
+
+
+    def test_configured_batched_gateway_renderer(self):
+
+        self.configure_real_renderer(
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.BATCHED
+            ),
+
+            include_gateways=True
+        )
+
+        environment = self.create_environment()
+
+        renderer = environment.renderer
+
+        self.assertEqual(
+
+            renderer.gateway_structure_rendering_mode,
+
+            GatewayStructureRenderingMode.BATCHED
+        )
+
+        self.assertTrue(
+            renderer.uses_batched_gateway_structure_rendering
+        )
+
+        self.assertTrue(
+            renderer.gateway_structure_renderer.is_materialised
+        )
+
+        self.assertEqual(
+            renderer.directory_gateway_count,
+            7
+        )
+
+        self.assertEqual(
+
+            renderer.gateway_structure_renderer
+                .materialised_gateway_count,
+
+            7
+        )
+
+        self.assertTrue(
+            environment.is_materialised
+        )
+
+        self.assertFalse(
+            environment.is_visible
+        )
+
+        for gateway in environment.get_directory_gateways():
+
+            self.assertFalse(
+                gateway.include_structure
+            )
+
+
+    def test_gateway_rendering_mode_preserved(self):
+
+        self.configure_real_renderer(
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.BATCHED
+            ),
+
+            include_gateways=True
+        )
+
+        first = self.create_environment()
+
+        second = self.create_environment()
+
+        self.assertIsNot(
+            first.renderer,
+            second.renderer
+        )
+
+        self.assertIsNot(
+
+            first.renderer.gateway_structure_renderer,
+
+            second.renderer.gateway_structure_renderer
+        )
+
+        for environment in (first, second):
+
+            renderer = environment.renderer
+
+            self.assertEqual(
+
+                renderer.gateway_structure_rendering_mode,
+
+                GatewayStructureRenderingMode.BATCHED
+            )
+
+            self.assertTrue(
+                renderer.gateway_structure_renderer.is_materialised
+            )
+
+
+    def test_batched_gateway_renderer_destruction(self):
+
+        self.configure_real_renderer(
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.BATCHED
+            ),
+
+            include_gateways=True
+        )
+
+        environment = self.create_environment()
+
+        renderer = environment.renderer
+
+        structure_renderer = (
+            renderer.gateway_structure_renderer
+        )
+
+        environment.destroy()
+
+        self.assertTrue(
+            environment.destroyed
+        )
+
+        self.assertFalse(
+            renderer.is_materialised
+        )
+
+        self.assertFalse(
+            structure_renderer.is_materialised
+        )
+
+        self.assertIsNone(
+            renderer.gateway_structure_renderer
+        )
+
+        self.assertIsNone(
+            renderer.gateway_geometry_root
+        )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            0
+        )
+
+
+    def test_batched_gateway_environments_are_independent(self):
+
+        self.configure_real_renderer(
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.BATCHED
+            ),
+
+            include_gateways=True
+        )
+
+        first = self.create_environment()
+
+        second = self.create_environment()
+
+        first.destroy()
+
+        self.assertTrue(
+            first.destroyed
+        )
+
+        self.assertFalse(
+            second.destroyed
+        )
+
+        self.assertTrue(
+            second.is_materialised
+        )
+
+        self.assertTrue(
+            second.renderer.gateway_structure_renderer.is_materialised
+        )
+
+        self.assertEqual(
+            second.renderer.directory_gateway_count,
+            7
+        )
+
+        self.assertEqual(
+            self.root.getNumChildren(),
+            1
+        )
+
+
+    def test_batched_gateway_environment_visibility(self):
+
+        self.configure_real_renderer(
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.BATCHED
+            ),
+
+            include_gateways=True
+        )
+
+        environment = self.create_environment()
+
+        structure_renderer = (
+            environment.renderer.gateway_structure_renderer
+        )
+
+        self.assertFalse(
+            structure_renderer.is_visible
+        )
+
+        environment.show()
+
+        self.assertTrue(
+            structure_renderer.is_visible
+        )
+
+        environment.hide()
+
+        self.assertFalse(
+            structure_renderer.is_visible
+        )
+
+
+    def test_all_renderer_mode_combinations(self):
+
+        for file_mode in FileRenderingMode:
+
+            for gateway_mode in GatewayStructureRenderingMode:
+
+                with self.subTest(
+                    file_mode=file_mode,
+                    gateway_mode=gateway_mode
+                ):
+
+                    files = self.configure_real_renderer(
+
+                        file_rendering_mode=file_mode,
+
+                        gateway_structure_rendering_mode=(
+                            gateway_mode
+                        ),
+
+                        include_gateways=True
+                    )
+
+                    environment = self.create_environment()
+
+                    renderer = environment.renderer
+
+                    self.assertEqual(
+                        renderer.file_rendering_mode,
+                        file_mode
+                    )
+
+                    self.assertEqual(
+                        renderer.gateway_structure_rendering_mode,
+                        gateway_mode
+                    )
+
+                    self.assertEqual(
+                        renderer.file_monolith_count,
+                        len(files)
+                    )
+
+                    self.assertEqual(
+                        renderer.directory_gateway_count,
+                        7
+                    )
+
+                    self.assertEqual(
+
+                        renderer.uses_batched_file_rendering,
+
+                        file_mode == FileRenderingMode.BATCHED
+                    )
+
+                    self.assertEqual(
+
+                        renderer.uses_batched_gateway_structure_rendering,
+
+                        gateway_mode == (
+                            GatewayStructureRenderingMode.BATCHED
+                        )
+                    )
+
+                    if gateway_mode == (
+                        GatewayStructureRenderingMode.BATCHED
+                    ):
+
+                        self.assertTrue(
+                            renderer.gateway_structure_renderer
+                                .is_materialised
+                        )
+
+                    else:
+
+                        self.assertIsNone(
+                            renderer.gateway_structure_renderer
+                        )
+
+                    environment.destroy()
+
+                    self.assertEqual(
+                        self.root.getNumChildren(),
+                        0
+                    )
 
 
     def test_enumerator_retained(self):

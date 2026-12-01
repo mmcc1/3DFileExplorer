@@ -1,4 +1,4 @@
-#     £DFileExplorer - An immersive 3D file exploer for Windows
+#     £DFileExplorer - An immersive 3D file explorer for Windows
 #     Copyright (C) 2026  Mark McCarron
 
 #     This program is free software: you can redistribute it and/or modify

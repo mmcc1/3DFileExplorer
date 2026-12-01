@@ -967,33 +967,65 @@ class DirectoryEnvironmentManagerTests(unittest.TestCase):
 
         first = self.load_first_directory()
 
+        original_destroy = first.renderer.destroy.side_effect
+
         first.renderer.destroy.side_effect = RuntimeError(
             "Renderer cleanup failed."
         )
 
-        with self.assertLogs(
-            self.manager.logger,
-            level="ERROR"
-        ):
+        try:
 
-            second = self.load_second_directory()
+            with self.assertLogs(
+                self.manager.logger,
+                level="ERROR"
+            ):
 
-        self.assertIs(
-            self.manager.active_environment,
-            second
-        )
+                second = self.load_second_directory()
+
+            self.assertIs(
+                self.manager.active_environment,
+                second
+            )
+
+            self.assertTrue(
+                second.is_visible
+            )
+
+            self.assertFalse(
+                first.container.isEmpty()
+            )
+
+            self.assertTrue(
+                first.container.isHidden()
+            )
+
+            self.assertFalse(
+                first.destroyed
+            )
+
+            self.assertEqual(
+                self.manager.node.getNumChildren(),
+                2
+            )
+
+        finally:
+
+            first.renderer.destroy.side_effect = (
+                original_destroy
+            )
+
+        self.manager.destroy()
 
         self.assertTrue(
-            second.is_visible
+            first.destroyed
         )
 
         self.assertTrue(
             first.container.isEmpty()
         )
 
-        self.assertEqual(
-            self.manager.node.getNumChildren(),
-            1
+        self.assertTrue(
+            second.destroyed
         )
 
 
@@ -1888,31 +1920,63 @@ class DirectoryEnvironmentManagerTests(unittest.TestCase):
 
         self.manager.commit_replacement()
 
+        original_destroy = first.renderer.destroy.side_effect
+
         first.renderer.destroy.side_effect = RuntimeError(
             "Renderer cleanup failed."
         )
 
-        with self.assertLogs(
-            self.manager.logger,
-            level="ERROR"
-        ):
+        try:
 
-            self.manager.finalise_replacement()
+            with self.assertLogs(
+                self.manager.logger,
+                level="ERROR"
+            ):
 
-        self.assertIs(
-            self.manager.active_environment,
-            replacement
-        )
+                self.manager.finalise_replacement()
+
+            self.assertIs(
+                self.manager.active_environment,
+                replacement
+            )
+
+            self.assertTrue(
+                replacement.is_visible
+            )
+
+            self.assertFalse(
+                first.container.isEmpty()
+            )
+
+            self.assertTrue(
+                first.container.isHidden()
+            )
+
+            self.assertFalse(
+                first.destroyed
+            )
+
+            self.assert_no_pending_replacement()
+
+        finally:
+
+            first.renderer.destroy.side_effect = (
+                original_destroy
+            )
+
+        self.manager.destroy()
 
         self.assertTrue(
-            replacement.is_visible
+            first.destroyed
         )
 
         self.assertTrue(
             first.container.isEmpty()
         )
 
-        self.assert_no_pending_replacement()
+        self.assertTrue(
+            replacement.destroyed
+        )
 
 
     def test_rollback_prepared_replacement(self):
@@ -2142,33 +2206,67 @@ class DirectoryEnvironmentManagerTests(unittest.TestCase):
 
         self.manager.commit_replacement()
 
+        original_destroy = (
+            replacement.renderer.destroy.side_effect
+        )
+
         replacement.renderer.destroy.side_effect = (
             RuntimeError(
                 "Renderer cleanup failed."
             )
         )
 
-        with self.assertLogs(
-            self.manager.logger,
-            level="ERROR"
-        ):
+        try:
 
-            self.manager.rollback_replacement()
+            with self.assertLogs(
+                self.manager.logger,
+                level="ERROR"
+            ):
 
-        self.assertIs(
-            self.manager.active_environment,
-            first
-        )
+                self.manager.rollback_replacement()
+
+            self.assertIs(
+                self.manager.active_environment,
+                first
+            )
+
+            self.assertTrue(
+                first.is_visible
+            )
+
+            self.assertFalse(
+                replacement.container.isEmpty()
+            )
+
+            self.assertTrue(
+                replacement.container.isHidden()
+            )
+
+            self.assertFalse(
+                replacement.destroyed
+            )
+
+            self.assert_no_pending_replacement()
+
+        finally:
+
+            replacement.renderer.destroy.side_effect = (
+                original_destroy
+            )
+
+        self.manager.destroy()
 
         self.assertTrue(
-            first.is_visible
+            replacement.destroyed
         )
 
         self.assertTrue(
             replacement.container.isEmpty()
         )
 
-        self.assert_no_pending_replacement()
+        self.assertTrue(
+            first.destroyed
+        )
 
 
     def test_rollback_visibility_failure_propagates(self):
@@ -3208,15 +3306,53 @@ class DirectoryEnvironmentTests(unittest.TestCase):
             self.environment.show()
 
 
-    def test_destroy_removes_container_on_renderer_failure(self):
+    def test_destroy_retains_container_on_renderer_failure(self):
+
+        original_destroy = self.renderer.destroy.side_effect
 
         self.renderer.destroy.side_effect = RuntimeError(
             "Renderer destruction failed."
         )
 
-        with self.assertRaises(RuntimeError):
+        try:
 
-            self.environment.destroy()
+            with self.assertRaises(RuntimeError):
+
+                self.environment.destroy()
+
+            self.assertFalse(
+                self.container.isEmpty()
+            )
+
+            self.assertTrue(
+                self.container.isHidden()
+            )
+
+            self.assertFalse(
+                self.environment.destroyed
+            )
+
+            self.assertFalse(
+                self.environment.is_visible
+            )
+
+            self.assertIs(
+                self.environment.renderer,
+                self.renderer
+            )
+
+            self.assertIs(
+                self.environment.container,
+                self.container
+            )
+
+        finally:
+
+            self.renderer.destroy.side_effect = (
+                original_destroy
+            )
+
+        self.environment.destroy()
 
         self.assertTrue(
             self.container.isEmpty()
@@ -3224,6 +3360,15 @@ class DirectoryEnvironmentTests(unittest.TestCase):
 
         self.assertTrue(
             self.environment.destroyed
+        )
+
+        self.assertFalse(
+            self.environment.is_materialised
+        )
+
+        self.assertEqual(
+            self.renderer.destroy.call_count,
+            2
         )
 
 

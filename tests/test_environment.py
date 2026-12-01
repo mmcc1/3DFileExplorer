@@ -442,16 +442,90 @@ class EnvironmentTests(unittest.TestCase):
             exception
         )
 
-        with self.assertRaises(RuntimeError) as context:
+        try:
 
-            self.environment.destroy()
+            with self.assertRaises(RuntimeError) as context:
 
-        self.assertIs(
+                self.environment.destroy()
 
-            context.exception,
+            self.assertIs(
 
-            exception
+                context.exception,
+
+                exception
+            )
+
+            self.assertFalse(
+                self.environment.destroyed
+            )
+
+            self.assertTrue(
+                self.environment.destruction_started
+            )
+
+            self.assertFalse(
+                self.container.isEmpty()
+            )
+
+            self.assertTrue(
+                self.container.isHidden()
+            )
+
+            self.assertFalse(
+                self.environment.is_materialised
+            )
+
+            self.assertFalse(
+                self.environment.is_visible
+            )
+
+            self.assertIs(
+
+                self.environment.renderer,
+
+                self.renderer
+            )
+
+            self.assertIs(
+
+                self.environment.container,
+
+                self.container
+            )
+
+        finally:
+
+            self.renderer.destroy.side_effect = None
+
+
+    def test_repeated_destruction_after_renderer_failure(self):
+
+        self.renderer.destroy.side_effect = (
+
+            RuntimeError(
+                "Renderer destruction failed."
+            )
         )
+
+        try:
+
+            with self.assertRaises(RuntimeError):
+
+                self.environment.destroy()
+
+            self.assertFalse(
+                self.environment.destroyed
+            )
+
+            self.assertFalse(
+                self.container.isEmpty()
+            )
+
+        finally:
+
+            self.renderer.destroy.side_effect = None
+
+        self.environment.destroy()
 
         self.assertTrue(
             self.environment.destroyed
@@ -461,28 +535,371 @@ class EnvironmentTests(unittest.TestCase):
             self.container.isEmpty()
         )
 
-        self.assertFalse(
-            self.environment.is_materialised
+        self.assertEqual(
+
+            self.renderer.destroy.call_count,
+
+            2
         )
 
-        self.assertFalse(
-            self.environment.is_visible
+        self.environment.destroy()
+
+        self.assertEqual(
+
+            self.renderer.destroy.call_count,
+
+            2
         )
 
 
-    def test_repeated_destruction_after_renderer_failure(self):
 
-        self.renderer.destroy.side_effect = RuntimeError(
-            "Renderer destruction failed."
-        )
+    def test_environment_hidden_before_renderer_destruction(self):
 
-        with self.assertRaises(RuntimeError):
+        def destroy():
 
-            self.environment.destroy()
+            self.assertFalse(
+                self.container.isEmpty()
+            )
+
+            self.assertTrue(
+                self.container.isHidden()
+            )
+
+            self.assertTrue(
+                self.environment.destruction_started
+            )
+
+            self.assertFalse(
+                self.environment.destroyed
+            )
+
+            self.assertFalse(
+                self.environment.is_materialised
+            )
+
+            self.assertFalse(
+                self.environment.is_visible
+            )
+
+        self.renderer.destroy.side_effect = destroy
 
         self.environment.destroy()
 
         self.renderer.destroy.assert_called_once_with()
+
+
+    def test_show_after_failed_destruction_rejected(self):
+
+        self.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            with self.assertRaises(RuntimeError):
+
+                self.environment.destroy()
+
+            with self.assertRaises(RuntimeError):
+
+                self.environment.show()
+
+            self.assertTrue(
+                self.container.isHidden()
+            )
+
+            self.assertFalse(
+                self.environment.is_visible
+            )
+
+        finally:
+
+            self.renderer.destroy.side_effect = None
+
+
+    def test_gateways_after_failed_destruction(self):
+
+        self.renderer.get_directory_gateways.return_value = (
+
+            object(),
+
+            object()
+        )
+
+        self.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            with self.assertRaises(RuntimeError):
+
+                self.environment.destroy()
+
+            self.assertEqual(
+
+                self.environment.get_directory_gateways(),
+
+                ()
+            )
+
+            self.renderer.get_directory_gateways.assert_not_called()
+
+        finally:
+
+            self.renderer.destroy.side_effect = None
+
+
+    def test_renderer_materialisation_does_not_restore_environment(self):
+
+        self.renderer.destroy.side_effect = (
+            RuntimeError("Renderer destruction failed.")
+        )
+
+        try:
+
+            with self.assertRaises(RuntimeError):
+
+                self.environment.destroy()
+
+            self.renderer.is_materialised = False
+
+            self.assertFalse(
+                self.environment.is_materialised
+            )
+
+            self.renderer.is_materialised = True
+
+            self.assertFalse(
+                self.environment.is_materialised
+            )
+
+            self.assertFalse(
+                self.environment.is_visible
+            )
+
+        finally:
+
+            self.renderer.destroy.side_effect = None
+
+
+
+    def test_multiple_renderer_destruction_failures(self):
+
+        self.renderer.destroy.side_effect = [
+
+            RuntimeError("First destruction failure."),
+
+            RuntimeError("Second destruction failure."),
+
+            None
+        ]
+
+        try:
+
+            for attempt in range(2):
+
+                with self.subTest(attempt=attempt):
+
+                    with self.assertRaises(RuntimeError):
+
+                        self.environment.destroy()
+
+                    self.assertFalse(
+                        self.environment.destroyed
+                    )
+
+                    self.assertTrue(
+                        self.environment.destruction_started
+                    )
+
+                    self.assertFalse(
+                        self.container.isEmpty()
+                    )
+
+                    self.assertTrue(
+                        self.container.isHidden()
+                    )
+
+            self.environment.destroy()
+
+            self.assertTrue(
+                self.environment.destroyed
+            )
+
+            self.assertTrue(
+                self.container.isEmpty()
+            )
+
+            self.assertEqual(
+
+                self.renderer.destroy.call_count,
+
+                3
+            )
+
+        finally:
+
+            self.renderer.destroy.side_effect = None
+
+
+
+    def test_container_removal_failure(self):
+
+        container = Mock(
+            wraps=self.container
+        )
+
+        container.removeNode.side_effect = (
+            RuntimeError("Container removal failed.")
+        )
+
+        self.environment.container = container
+
+        try:
+
+            with self.assertRaisesRegex(
+
+                RuntimeError,
+
+                "Container removal failed."
+            ):
+
+                self.environment.destroy()
+
+            self.assertFalse(
+                self.environment.destroyed
+            )
+
+            self.assertTrue(
+                self.environment.destruction_started
+            )
+
+            self.assertFalse(
+                self.environment.is_materialised
+            )
+
+            self.assertFalse(
+                self.environment.is_visible
+            )
+
+            self.assertFalse(
+                self.container.isEmpty()
+            )
+
+            self.assertTrue(
+                self.container.isHidden()
+            )
+
+            self.renderer.destroy.assert_called_once_with()
+
+            container.removeNode.assert_called_once_with()
+
+        finally:
+
+            container.removeNode.side_effect = None
+
+        self.environment.destroy()
+
+        self.assertTrue(
+            self.environment.destroyed
+        )
+
+        self.assertTrue(
+            self.container.isEmpty()
+        )
+
+        self.renderer.destroy.assert_called_once_with()
+
+        self.assertEqual(
+
+            container.removeNode.call_count,
+
+            2
+        )
+
+
+    def test_container_hiding_failure(self):
+
+        container = Mock(
+            wraps=self.container
+        )
+
+        container.hide.side_effect = (
+            RuntimeError("Container hiding failed.")
+        )
+
+        self.environment.container = container
+
+        try:
+
+            with self.assertRaisesRegex(
+
+                RuntimeError,
+
+                "Container hiding failed."
+            ):
+
+                self.environment.destroy()
+
+            self.assertFalse(
+                self.environment.destroyed
+            )
+
+            self.assertTrue(
+                self.environment.destruction_started
+            )
+
+            self.assertFalse(
+                self.environment.is_materialised
+            )
+
+            self.renderer.destroy.assert_not_called()
+
+            container.removeNode.assert_not_called()
+
+        finally:
+
+            container.hide.side_effect = None
+
+        self.environment.destroy()
+
+        self.assertTrue(
+            self.environment.destroyed
+        )
+
+        self.assertTrue(
+            self.container.isEmpty()
+        )
+
+        self.renderer.destroy.assert_called_once_with()
+
+
+    def test_initial_destruction_started_state(self):
+
+        self.assertFalse(
+            self.environment.destruction_started
+        )
+
+
+    def test_destruction_started_is_read_only(self):
+
+        with self.assertRaises(AttributeError):
+
+            self.environment.destruction_started = True
+
+
+    def test_destruction_started_after_successful_destruction(self):
+
+        self.environment.destroy()
+
+        self.assertTrue(
+            self.environment.destruction_started
+        )
+
+        self.assertTrue(
+            self.environment.destroyed
+        )
 
 
     def test_unrelated_scene_nodes_preserved(self):

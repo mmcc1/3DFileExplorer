@@ -20,6 +20,20 @@ from models.environment_location import EnvironmentLocation
 
 from models.environment_type import EnvironmentType
 
+from functools import partial
+
+from rendering.environment_renderer import EnvironmentRenderer
+
+from rendering.file_rendering_mode import FileRenderingMode
+
+from rendering.gateway_structure_rendering_mode import (
+    GatewayStructureRenderingMode
+)
+
+from rendering.gateway_signage_rendering_mode import (
+    GatewaySignageRenderingMode
+)
+
 
 class ApplicationLifecycleTests(unittest.TestCase):
 
@@ -34,6 +48,32 @@ class ApplicationLifecycleTests(unittest.TestCase):
         app.initial_directory = r"C:\Projects"
 
         app.include_drive_details = True
+
+        app.file_rendering_mode = (
+            FileRenderingMode.INDIVIDUAL
+        )
+
+        app.gateway_structure_rendering_mode = (
+            GatewayStructureRenderingMode.INDIVIDUAL
+        )
+
+        app.gateway_signage_rendering_mode = (
+            GatewaySignageRenderingMode.EAGER
+        )
+
+        app.gateway_signage_task_name = (
+            "gateway_signage_update"
+        )
+
+        app.gateway_signage_task_registered = False
+
+        app.enable_dynamic_metadata = False
+
+        app.file_metadata_task_name = (
+            "file_metadata_update"
+        )
+
+        app.file_metadata_task_registered = False
 
         app.drive_hub_layout_engine = Mock()
 
@@ -708,6 +748,202 @@ class ApplicationLifecycleTests(unittest.TestCase):
                 app.create_initial_location()
 
 
+    def test_default_file_rendering_mode(self):
+
+        with patch.object(
+
+            BaseExplorerApp,
+
+            "__init__",
+
+            return_value=None
+        ):
+
+            app = FileExplorerApp()
+
+        self.assertEqual(
+            app.file_rendering_mode,
+            FileRenderingMode.INDIVIDUAL
+        )
+
+
+    def test_explicit_batched_file_rendering_mode(self):
+
+        with patch.object(
+
+            BaseExplorerApp,
+
+            "__init__",
+
+            return_value=None
+        ):
+
+            app = FileExplorerApp(
+                file_rendering_mode=FileRenderingMode.BATCHED
+            )
+
+        self.assertEqual(
+            app.file_rendering_mode,
+            FileRenderingMode.BATCHED
+        )
+
+
+    def test_invalid_file_rendering_mode(self):
+
+        with patch.object(
+
+            BaseExplorerApp,
+
+            "__init__",
+
+            return_value=None
+
+        ) as base_initialiser:
+
+            with self.assertRaises(ValueError):
+
+                FileExplorerApp(
+                    file_rendering_mode="batched"
+                )
+
+        base_initialiser.assert_not_called()
+
+
+    def test_batched_directory_factory_creation(self):
+
+        app = self.create_application()
+
+        app.file_rendering_mode = (
+            FileRenderingMode.BATCHED
+        )
+
+        with patch(
+
+            "app.DirectoryEnumerator"
+
+        ) as enumerator_factory:
+
+            with patch(
+
+                "app.DirectoryEnvironmentBuilder"
+
+            ) as builder_factory:
+
+                factory = app.create_directory_factory()
+
+        self.assertIs(
+
+            factory.directory_enumerator,
+
+            enumerator_factory.return_value
+        )
+
+        self.assertIs(
+
+            factory.environment_builder,
+
+            builder_factory.return_value
+        )
+
+        renderer_factory = factory.renderer_factory
+
+        self.assertIsInstance(
+            renderer_factory,
+            partial
+        )
+
+        self.assertIs(
+            renderer_factory.func,
+            EnvironmentRenderer
+        )
+
+        self.assertEqual(
+
+            renderer_factory.keywords,
+
+            {
+                "file_rendering_mode":
+                    FileRenderingMode.BATCHED,
+
+                "gateway_structure_rendering_mode":
+                    GatewayStructureRenderingMode.INDIVIDUAL,
+
+                "gateway_signage_rendering_mode":
+                    GatewaySignageRenderingMode.EAGER,
+
+                "enable_dynamic_metadata":
+                    False
+            }
+        )
+
+
+    def test_batched_configuration_does_not_affect_drive_hub(self):
+
+        app = self.create_application()
+
+        app.file_rendering_mode = (
+            FileRenderingMode.BATCHED
+        )
+
+        app.gateway_structure_rendering_mode = (
+            GatewayStructureRenderingMode.BATCHED
+        )
+
+        with patch(
+
+            "app.DriveEnumerator"
+
+        ) as enumerator_factory:
+
+            with patch(
+
+                "app.DriveInformationProvider"
+
+            ) as provider_factory:
+
+                with patch(
+
+                    "app.DriveHubEnvironmentBuilder"
+
+                ) as builder_factory:
+
+                    with patch(
+
+                        "app.DriveHubEnvironmentFactory"
+
+                    ) as environment_factory:
+
+                        result = app.create_drive_hub_factory()
+
+        enumerator_factory.assert_called_once_with()
+
+        provider_factory.assert_called_once_with(
+
+            drive_api=enumerator_factory.return_value.drive_api
+        )
+
+        builder_factory.assert_called_once_with(
+
+            layout_engine=app.drive_hub_layout_engine
+        )
+
+        environment_factory.assert_called_once_with(
+
+            drive_enumerator=enumerator_factory.return_value,
+
+            environment_builder=builder_factory.return_value,
+
+            drive_information_provider=provider_factory.return_value
+        )
+
+        self.assertIs(
+
+            result,
+
+            environment_factory.return_value
+        )
+
+
     def test_directory_factory_creation(self):
 
         app = self.create_application()
@@ -739,11 +975,62 @@ class ApplicationLifecycleTests(unittest.TestCase):
             layout_engine=app.layout_engine
         )
 
-        environment_factory.assert_called_once_with(
+        environment_factory.assert_called_once()
 
-            directory_enumerator=enumerator_factory.return_value,
+        arguments = (
+            environment_factory.call_args.kwargs
+        )
 
-            environment_builder=builder_factory.return_value
+        self.assertIs(
+
+            arguments["directory_enumerator"],
+
+            enumerator_factory.return_value
+        )
+
+        self.assertIs(
+
+            arguments["environment_builder"],
+
+            builder_factory.return_value
+        )
+
+        renderer_factory = (
+            arguments["renderer_factory"]
+        )
+
+        self.assertIsInstance(
+            renderer_factory,
+            partial
+        )
+
+        self.assertIs(
+            renderer_factory.func,
+            EnvironmentRenderer
+        )
+
+        self.assertEqual(
+            renderer_factory.args,
+            ()
+        )
+
+        self.assertEqual(
+
+            renderer_factory.keywords,
+
+            {
+                "file_rendering_mode":
+                    FileRenderingMode.INDIVIDUAL,
+
+                "gateway_structure_rendering_mode":
+                    GatewayStructureRenderingMode.INDIVIDUAL,
+
+                "gateway_signage_rendering_mode":
+                    GatewaySignageRenderingMode.EAGER,
+
+                "enable_dynamic_metadata":
+                    False
+            }
         )
 
         self.assertIs(
@@ -2262,7 +2549,19 @@ class ApplicationCommandLineTests(unittest.TestCase):
 
             initial_directory=r"C:\Projects",
 
-            include_drive_details=True
+            include_drive_details=True,
+
+            file_rendering_mode=FileRenderingMode.INDIVIDUAL,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
         )
 
         factory.return_value.run.assert_called_once()
@@ -2305,7 +2604,19 @@ class ApplicationCommandLineTests(unittest.TestCase):
 
             initial_directory=None,
 
-            include_drive_details=True
+            include_drive_details=True,
+
+            file_rendering_mode=FileRenderingMode.INDIVIDUAL,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
         )
 
         factory.return_value.run.assert_called_once()
@@ -2410,7 +2721,19 @@ class ApplicationCommandLineTests(unittest.TestCase):
 
             initial_directory=None,
 
-            include_drive_details=False
+            include_drive_details=False,
+
+            file_rendering_mode=FileRenderingMode.INDIVIDUAL,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
         )
 
         factory.return_value.run.assert_called_once()
@@ -2459,13 +2782,198 @@ class ApplicationCommandLineTests(unittest.TestCase):
 
             initial_directory=r"C:\Projects",
 
-            include_drive_details=False
+            include_drive_details=False,
+
+            file_rendering_mode=FileRenderingMode.INDIVIDUAL,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
         )
 
         self.assertEqual(
 
             result,
 
+            0
+        )
+
+
+    def test_batched_drive_hub(self):
+
+        with patch(
+
+            "sys.argv",
+
+            ["app.py", "--batched"]
+
+        ):
+
+            with patch(
+
+                "app.FileExplorerApp"
+
+            ) as factory:
+
+                with patch(
+
+                    "app.logging.basicConfig"
+
+                ):
+
+                    from app import main
+
+                    result = main()
+
+        factory.assert_called_once_with(
+
+            initial_directory=None,
+
+            include_drive_details=True,
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
+        )
+
+        factory.return_value.run.assert_called_once()
+
+        factory.return_value.destroy.assert_called_once()
+
+        self.assertEqual(
+            result,
+            0
+        )
+
+
+    def test_batched_explicit_directory(self):
+
+        with patch(
+
+            "sys.argv",
+
+            [
+                "app.py",
+                r"C:\Projects",
+                "--batched"
+            ]
+
+        ):
+
+            with patch(
+
+                "app.FileExplorerApp"
+
+            ) as factory:
+
+                with patch(
+
+                    "app.logging.basicConfig"
+
+                ):
+
+                    from app import main
+
+                    result = main()
+
+        factory.assert_called_once_with(
+
+            initial_directory=r"C:\Projects",
+
+            include_drive_details=True,
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
+        )
+
+        factory.return_value.run.assert_called_once()
+
+        factory.return_value.destroy.assert_called_once()
+
+        self.assertEqual(
+            result,
+            0
+        )
+
+
+    def test_batched_drive_hub_without_details(self):
+
+        with patch(
+
+            "sys.argv",
+
+            [
+                "app.py",
+                "--batched",
+                "--no-details"
+            ]
+
+        ):
+
+            with patch(
+
+                "app.FileExplorerApp"
+
+            ) as factory:
+
+                with patch(
+
+                    "app.logging.basicConfig"
+
+                ):
+
+                    from app import main
+
+                    result = main()
+
+        factory.assert_called_once_with(
+
+            initial_directory=None,
+
+            include_drive_details=False,
+
+            file_rendering_mode=FileRenderingMode.BATCHED,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
+        )
+
+        factory.return_value.run.assert_called_once()
+
+        factory.return_value.destroy.assert_called_once()
+
+        self.assertEqual(
+            result,
             0
         )
 
@@ -2500,7 +3008,19 @@ class ApplicationCommandLineTests(unittest.TestCase):
 
             initial_directory=".",
 
-            include_drive_details=True
+            include_drive_details=True,
+
+            file_rendering_mode=FileRenderingMode.INDIVIDUAL,
+
+            gateway_structure_rendering_mode=(
+                GatewayStructureRenderingMode.INDIVIDUAL
+            ),
+
+            gateway_signage_rendering_mode=(
+                GatewaySignageRenderingMode.EAGER
+            ),
+
+            enable_dynamic_metadata=False
         )
 
         self.assertEqual(

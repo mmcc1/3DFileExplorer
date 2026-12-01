@@ -61,8 +61,30 @@ from rendering.drive_hub_renderer import DriveHubRenderer
 
 from models.gateway_type import GatewayType
 
+from functools import partial
+
+from rendering.file_rendering_mode import FileRenderingMode
+
+from rendering.gateway_structure_rendering_mode import (
+    GatewayStructureRenderingMode
+)
+
+from rendering.gateway_signage_rendering_mode import (
+    GatewaySignageRenderingMode
+)
+
 
 class MixedEnvironmentIntegrationTests(unittest.TestCase):
+
+    file_rendering_mode = FileRenderingMode.INDIVIDUAL
+
+    gateway_structure_rendering_mode = (
+        GatewayStructureRenderingMode.INDIVIDUAL
+    )
+
+    gateway_signage_rendering_mode = (
+        GatewaySignageRenderingMode.EAGER
+    )
 
     def setUp(self):
 
@@ -131,11 +153,28 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
             layout_engine=self.drive_layout_engine
         )
 
+        renderer_factory = partial(
+
+            EnvironmentRenderer,
+
+            file_rendering_mode=self.file_rendering_mode,
+
+            gateway_structure_rendering_mode=(
+                self.gateway_structure_rendering_mode
+            ),
+
+            gateway_signage_rendering_mode=(
+                self.gateway_signage_rendering_mode
+            )
+        )
+
         self.directory_factory = DirectoryEnvironmentFactory(
 
             directory_enumerator=self.directory_enumerator,
 
-            environment_builder=self.directory_builder
+            environment_builder=self.directory_builder,
+
+            renderer_factory=renderer_factory
         )
 
         self.drive_factory = DriveHubEnvironmentFactory(
@@ -331,6 +370,483 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
         )
 
 
+
+    def assert_rendering_configuration(
+        self,
+        environment
+    ):
+
+        renderer = environment.renderer
+
+        if environment.location.is_drive_hub:
+
+            self.assertIsInstance(
+                renderer,
+                DriveHubRenderer
+            )
+
+            for gateway in environment.get_directory_gateways():
+
+                self.assertIsNotNone(
+                    gateway.left_pillar
+                )
+
+                self.assertIsNotNone(
+                    gateway.right_pillar
+                )
+
+                self.assertIsNotNone(
+                    gateway.header
+                )
+
+                self.assertTrue(
+                    gateway.is_signage_materialised
+                )
+
+                self.assertEqual(
+
+                    gateway.is_signage_visible,
+
+                    environment.is_visible
+                )
+
+            return
+
+        self.assertIsInstance(
+            renderer,
+            EnvironmentRenderer
+        )
+
+        self.assertEqual(
+
+            renderer.file_rendering_mode,
+
+            self.file_rendering_mode
+        )
+
+        self.assertEqual(
+
+            renderer.gateway_structure_rendering_mode,
+
+            self.gateway_structure_rendering_mode
+        )
+
+        self.assertEqual(
+
+            renderer.gateway_signage_rendering_mode,
+
+            self.gateway_signage_rendering_mode
+        )
+
+        self.assertEqual(
+
+            renderer.file_monolith_count,
+
+            environment.snapshot.file_count
+        )
+
+        self.assert_file_rendering(
+            environment
+        )
+
+        self.assert_gateway_structure_rendering(
+            environment
+        )
+
+        self.assert_gateway_signage_rendering(
+            environment
+        )
+
+
+    def assert_file_rendering(
+        self,
+        environment
+    ):
+
+        renderer = environment.renderer
+
+        if self.file_rendering_mode == FileRenderingMode.BATCHED:
+
+            self.assertTrue(
+                renderer.uses_batched_file_rendering
+            )
+
+            self.assertIsNotNone(
+                renderer.batched_file_renderer
+            )
+
+            self.assertTrue(
+                renderer.batched_file_renderer.is_materialised
+            )
+
+            self.assertEqual(
+
+                renderer.batched_file_renderer.materialised_file_count,
+
+                environment.snapshot.file_count
+            )
+
+            self.assertEqual(
+
+                len(renderer.file_monoliths),
+
+                0
+            )
+
+            self.assertIsNone(
+                renderer.file_monoliths_node
+            )
+
+        else:
+
+            self.assertFalse(
+                renderer.uses_batched_file_rendering
+            )
+
+            self.assertIsNone(
+                renderer.batched_file_renderer
+            )
+
+            self.assertEqual(
+
+                len(renderer.file_monoliths),
+
+                environment.snapshot.file_count
+            )
+
+
+    def assert_gateway_structure_rendering(
+        self,
+        environment
+    ):
+
+        renderer = environment.renderer
+
+        gateways = environment.get_directory_gateways()
+
+        placements = (
+            environment.layout.get_gateway_placements()
+        )
+
+        self.assertEqual(
+
+            len(gateways),
+
+            len(placements)
+        )
+
+        self.assertEqual(
+
+            renderer.directory_gateway_count,
+
+            len(placements)
+        )
+
+        for gateway, placement in zip(
+            gateways,
+            placements
+        ):
+
+            self.assertIs(
+
+                gateway.metadata,
+
+                placement.metadata
+            )
+
+            self.assertEqual(
+
+                gateway.position,
+
+                placement.position
+            )
+
+            self.assertEqual(
+
+                gateway.heading,
+
+                placement.heading
+            )
+
+            self.assertIsNotNone(
+                gateway.energy_field
+            )
+
+        if (
+            self.gateway_structure_rendering_mode
+            == GatewayStructureRenderingMode.BATCHED
+        ):
+
+            self.assert_batched_gateway_structures(
+                environment
+            )
+
+        else:
+
+            self.assert_individual_gateway_structures(
+                environment
+            )
+
+    def assert_gateway_signage_rendering(
+        self,
+        environment
+    ):
+
+        renderer = environment.renderer
+
+        gateways = environment.get_directory_gateways()
+
+        if (
+            self.gateway_signage_rendering_mode
+            == GatewaySignageRenderingMode.DYNAMIC
+        ):
+
+            self.assertTrue(
+                renderer.uses_dynamic_gateway_signage
+            )
+
+            manager = renderer.gateway_signage_manager
+
+            if gateways:
+
+                self.assertIsNotNone(
+                    manager
+                )
+
+                self.assertFalse(
+                    manager.is_destroyed
+                )
+
+                self.assertEqual(
+
+                    manager.get_gateways(),
+
+                    gateways
+                )
+
+                self.assertEqual(
+
+                    manager.materialised_signage_count,
+
+                    renderer.materialised_gateway_signage_count
+                )
+
+                self.assertLessEqual(
+
+                    manager.materialised_signage_count,
+
+                    manager.policy.maximum_materialised_signage
+                )
+
+            else:
+
+                self.assertIsNone(
+                    manager
+                )
+
+            for gateway in gateways:
+
+                self.assertFalse(
+                    gateway.include_signage
+                )
+
+                self.assertTrue(
+                    gateway.has_signage_metadata
+                )
+
+                if gateway.is_signage_materialised:
+
+                    self.assertIsNotNone(
+                        gateway.signage
+                    )
+
+                    self.assertEqual(
+
+                        gateway.is_signage_visible,
+
+                        environment.is_visible
+                    )
+
+                else:
+
+                    self.assertIsNone(
+                        gateway.signage
+                    )
+
+                    self.assertFalse(
+                        gateway.is_signage_visible
+                    )
+
+        else:
+
+            self.assertFalse(
+                renderer.uses_dynamic_gateway_signage
+            )
+
+            self.assertIsNone(
+                renderer.gateway_signage_manager
+            )
+
+            self.assertEqual(
+
+                renderer.materialised_gateway_signage_count,
+
+                len(gateways)
+            )
+
+            for gateway in gateways:
+
+                self.assertTrue(
+                    gateway.include_signage
+                )
+
+                self.assertIsNotNone(
+                    gateway.signage
+                )
+
+                self.assertTrue(
+                    gateway.is_signage_materialised
+                )
+
+                self.assertEqual(
+
+                    gateway.is_signage_visible,
+
+                    environment.is_visible
+                )
+
+
+    def assert_individual_gateway_structures(
+        self,
+        environment
+    ):
+
+        renderer = environment.renderer
+
+        self.assertFalse(
+            renderer.uses_batched_gateway_structure_rendering
+        )
+
+        self.assertIsNone(
+            renderer.gateway_structure_renderer
+        )
+
+        for gateway in environment.get_directory_gateways():
+
+            self.assertTrue(
+                gateway.include_structure
+            )
+
+            self.assertIsNotNone(
+                gateway.left_pillar
+            )
+
+            self.assertIsNotNone(
+                gateway.right_pillar
+            )
+
+            self.assertIsNotNone(
+                gateway.header
+            )
+
+
+    def assert_batched_gateway_structures(
+        self,
+        environment
+    ):
+
+        renderer = environment.renderer
+
+        self.assertTrue(
+            renderer.uses_batched_gateway_structure_rendering
+        )
+
+        structure_renderer = (
+            renderer.gateway_structure_renderer
+        )
+
+        self.assertIsNotNone(
+            structure_renderer
+        )
+
+        self.assertTrue(
+            structure_renderer.is_materialised
+        )
+
+        self.assertEqual(
+
+            structure_renderer.gateway_count,
+
+            renderer.directory_gateway_count
+        )
+
+        self.assertEqual(
+
+            structure_renderer.materialised_gateway_count,
+
+            renderer.directory_gateway_count
+        )
+
+        self.assertEqual(
+
+            structure_renderer.batch_renderer_count,
+
+            structure_renderer.batch_count
+        )
+
+        expected_geometry_nodes = (
+
+            structure_renderer.batch_count
+
+            * 2
+        )
+
+        self.assertEqual(
+
+            structure_renderer.geometry_node_count,
+
+            expected_geometry_nodes
+        )
+
+        geometry_nodes = (
+            structure_renderer.node.findAllMatches(
+                "**/+GeomNode"
+            )
+        )
+
+        self.assertEqual(
+
+            geometry_nodes.getNumPaths(),
+
+            expected_geometry_nodes
+        )
+
+        self.assertEqual(
+
+            structure_renderer.is_visible,
+
+            environment.is_visible
+        )
+
+        for gateway in environment.get_directory_gateways():
+
+            self.assertFalse(
+                gateway.include_structure
+            )
+
+            self.assertIsNone(
+                gateway.left_pillar
+            )
+
+            self.assertIsNone(
+                gateway.right_pillar
+            )
+
+            self.assertIsNone(
+                gateway.header
+            )
+
+
     def assert_active_environment(
         self,
         environment
@@ -384,6 +900,10 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
             environment.get_directory_gateways()
         )
 
+        self.assert_rendering_configuration(
+            environment
+        )
+
 
     def assert_destroyed_environment(
         self,
@@ -430,6 +950,37 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
 
             0
         )
+
+        if environment.location.is_directory:
+
+            renderer = environment.renderer
+
+            self.assertIsNone(
+                renderer.batched_file_renderer
+            )
+
+            self.assertIsNone(
+                renderer.gateway_structure_renderer
+            )
+
+            self.assertIsNone(
+                renderer.gateway_signage_manager
+            )
+
+            self.assertEqual(
+
+                renderer.materialised_gateway_signage_count,
+
+                0
+            )
+
+            self.assertIsNone(
+                renderer.file_geometry_root
+            )
+
+            self.assertIsNone(
+                renderer.gateway_geometry_root
+            )
 
 
     def assert_stable_environment(
@@ -833,6 +1384,10 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
                     2
                 )
 
+                self.assert_rendering_configuration(
+                    replacement
+                )
+
                 self.manager.rollback_replacement()
 
                 self.assert_destroyed_environment(
@@ -897,6 +1452,10 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
                     self.manager.node.getNumChildren(),
 
                     2
+                )
+
+                self.assert_rendering_configuration(
+                    previous
                 )
 
                 self.manager.finalise_replacement()
@@ -1235,6 +1794,8 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
 
         renderers = []
 
+        created_structure_renderers = []
+
         exception = RuntimeError(
             "Renderer materialisation failed."
         )
@@ -1256,6 +1817,21 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
                 original_create(
                     layout
                 )
+
+                if isinstance(
+                    renderer,
+                    EnvironmentRenderer
+                ):
+
+                    structure_renderer = (
+                        renderer.gateway_structure_renderer
+                    )
+
+                    if structure_renderer is not None:
+
+                        created_structure_renderers.append(
+                            structure_renderer
+                        )
 
                 self.assertTrue(
                     renderer.is_materialised
@@ -1331,6 +1907,60 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
         self.assert_stable_environment(
             previous
         )
+
+        if (
+            destination.is_directory
+
+            and self.gateway_structure_rendering_mode
+            == GatewayStructureRenderingMode.BATCHED
+        ):
+
+            self.assertEqual(
+
+                len(created_structure_renderers),
+
+                1
+            )
+
+        else:
+
+            self.assertEqual(
+
+                len(created_structure_renderers),
+
+                0
+            )
+
+        for structure_renderer in created_structure_renderers:
+
+            self.assertFalse(
+                structure_renderer.is_materialised
+            )
+
+            self.assertIsNone(
+                structure_renderer.node
+            )
+
+            self.assertEqual(
+
+                structure_renderer.batch_renderer_count,
+
+                0
+            )
+
+            self.assertEqual(
+
+                structure_renderer.materialised_gateway_count,
+
+                0
+            )
+
+            self.assertEqual(
+
+                structure_renderer.geometry_node_count,
+
+                0
+            )
 
         # Construction must remain possible after
         # releasing the failed destination.
@@ -1722,6 +2352,581 @@ class MixedEnvironmentIntegrationTests(unittest.TestCase):
 
             1
         )
+
+
+class DynamicGatewaySignageTestsMixin:
+
+    def materialise_gateway_signage(
+        self,
+        environment
+    ):
+
+        renderer = environment.renderer
+
+        gateway = environment.get_directory_gateways()[0]
+
+        camera = renderer.directory_gateways_node.attachNewNode(
+            "signage_test_camera"
+        )
+
+        try:
+
+            camera.setPos(
+                *gateway.position
+            )
+
+            selection = renderer.update_gateway_signage(
+
+                camera=camera,
+
+                current_time=0.0
+            )
+
+            self.assertIsNotNone(
+                selection
+            )
+
+            self.assertTrue(
+                gateway.is_signage_materialised
+            )
+
+        finally:
+
+            camera.removeNode()
+
+        return gateway
+
+
+    def assert_released_signage_manager(
+        self,
+        manager
+    ):
+
+        self.assertTrue(
+            manager.is_destroyed
+        )
+
+        self.assertEqual(
+
+            manager.gateway_count,
+
+            0
+        )
+
+        self.assertEqual(
+
+            manager.materialised_signage_count,
+
+            0
+        )
+
+        self.assertEqual(
+
+            manager.get_gateways(),
+
+            ()
+        )
+
+        self.assertIsNone(
+            manager.last_selection
+        )
+
+
+    def test_initial_dynamic_signage_is_deferred(self):
+
+        environment = self.manager.load_environment(
+            self.root_location
+        )
+
+        renderer = environment.renderer
+
+        self.assertIsNotNone(
+            renderer.gateway_signage_manager
+        )
+
+        self.assertEqual(
+
+            renderer.materialised_gateway_signage_count,
+
+            0
+        )
+
+        for gateway in environment.get_directory_gateways():
+
+            self.assertIsNone(
+                gateway.signage
+            )
+
+            self.assertFalse(
+                gateway.is_signage_materialised
+            )
+
+        self.assert_stable_environment(
+            environment
+        )
+
+
+    def test_active_environment_materialises_signage(self):
+
+        environment = self.manager.load_environment(
+            self.root_location
+        )
+
+        gateway = self.materialise_gateway_signage(
+            environment
+        )
+
+        self.assertTrue(
+            gateway.is_signage_visible
+        )
+
+        self.assertEqual(
+
+            environment.renderer.materialised_gateway_signage_count,
+
+            1
+        )
+
+        self.assert_stable_environment(
+            environment
+        )
+
+
+    def test_preparation_preserves_active_signage(self):
+
+        previous = self.manager.load_environment(
+            self.root_location
+        )
+
+        gateway = self.materialise_gateway_signage(
+            previous
+        )
+
+        signage = gateway.signage
+
+        manager = previous.renderer.gateway_signage_manager
+
+        replacement = self.manager.prepare_environment(
+            self.child_location
+        )
+
+        replacement_manager = (
+            replacement.renderer.gateway_signage_manager
+        )
+
+        self.assertIsNot(
+
+            replacement_manager,
+
+            manager
+        )
+
+        self.assertIs(
+
+            gateway.signage,
+
+            signage
+        )
+
+        self.assertTrue(
+            gateway.is_signage_visible
+        )
+
+        self.assertEqual(
+
+            replacement_manager.materialised_signage_count,
+
+            0
+        )
+
+        camera = self.root.attachNewNode(
+            "pending_environment_camera"
+        )
+
+        try:
+
+            selection = replacement.renderer.update_gateway_signage(
+
+                camera=camera,
+
+                current_time=0.0
+            )
+
+            self.assertIsNone(
+                selection
+            )
+
+            self.assertEqual(
+
+                replacement_manager.statistics.completed_updates,
+
+                0
+            )
+
+        finally:
+
+            camera.removeNode()
+
+        self.manager.rollback_replacement()
+
+        self.assert_released_signage_manager(
+            replacement_manager
+        )
+
+        self.assertIs(
+
+            gateway.signage,
+
+            signage
+        )
+
+        self.assert_stable_environment(
+            previous
+        )
+
+
+    def test_committed_rollback_preserves_signage(self):
+
+        previous = self.manager.load_environment(
+            self.root_location
+        )
+
+        gateway = self.materialise_gateway_signage(
+            previous
+        )
+
+        signage = gateway.signage
+
+        manager = previous.renderer.gateway_signage_manager
+
+        replacement = self.manager.prepare_environment(
+            self.child_location
+        )
+
+        replacement_manager = (
+            replacement.renderer.gateway_signage_manager
+        )
+
+        self.manager.commit_replacement()
+
+        self.assertTrue(
+            gateway.is_signage_materialised
+        )
+
+        self.assertFalse(
+            gateway.is_signage_visible
+        )
+
+        camera = self.root.attachNewNode(
+            "hidden_environment_camera"
+        )
+
+        try:
+
+            selection = previous.renderer.update_gateway_signage(
+
+                camera=camera,
+
+                current_time=100.0
+            )
+
+            self.assertIsNone(
+                selection
+            )
+
+            self.assertEqual(
+
+                manager.statistics.completed_updates,
+
+                1
+            )
+
+        finally:
+
+            camera.removeNode()
+
+        replacement_gateway = self.materialise_gateway_signage(
+            replacement
+        )
+
+        replacement_signage = replacement_gateway.signage
+
+        self.manager.rollback_replacement()
+
+        self.assertIs(
+
+            previous.renderer.gateway_signage_manager,
+
+            manager
+        )
+
+        self.assertIs(
+
+            gateway.signage,
+
+            signage
+        )
+
+        self.assertTrue(
+            gateway.is_signage_visible
+        )
+
+        self.assertFalse(
+            manager.is_destroyed
+        )
+
+        self.assertFalse(
+            replacement_signage.is_materialised
+        )
+
+        self.assertIsNone(
+            replacement_gateway.signage
+        )
+
+        self.assert_released_signage_manager(
+            replacement_manager
+        )
+
+        self.assert_destroyed_environment(
+            replacement
+        )
+
+        self.assert_stable_environment(
+            previous
+        )
+
+
+    def test_finalisation_releases_previous_signage(self):
+
+        previous = self.manager.load_environment(
+            self.root_location
+        )
+
+        gateway = self.materialise_gateway_signage(
+            previous
+        )
+
+        signage = gateway.signage
+
+        manager = previous.renderer.gateway_signage_manager
+
+        replacement = self.manager.prepare_environment(
+            self.child_location
+        )
+
+        self.manager.commit_replacement()
+
+        self.manager.finalise_replacement()
+
+        self.assert_released_signage_manager(
+            manager
+        )
+
+        self.assertFalse(
+            signage.is_materialised
+        )
+
+        self.assertIsNone(
+            gateway.signage
+        )
+
+        self.assert_destroyed_environment(
+            previous
+        )
+
+        self.assert_stable_environment(
+            replacement
+        )
+
+
+    def test_repeated_navigation_releases_signage_managers(self):
+
+        environment = self.manager.load_environment(
+            self.root_location
+        )
+
+        released_resources = []
+
+        destinations = (
+
+            self.child_location,
+
+            self.root_location,
+
+            self.hub_location,
+
+            self.root_location
+        )
+
+        for index in range(3):
+
+            for destination in destinations:
+
+                with self.subTest(
+
+                    index=index,
+
+                    destination=destination
+                ):
+
+                    if environment.location.is_directory:
+
+                        gateway = self.materialise_gateway_signage(
+                            environment
+                        )
+
+                        released_resources.append(
+
+                            (
+                                environment.renderer.gateway_signage_manager,
+
+                                gateway,
+
+                                gateway.signage
+                            )
+                        )
+
+                    previous = environment
+
+                    environment = self.manager.load_environment(
+                        destination
+                    )
+
+                    self.assert_destroyed_environment(
+                        previous
+                    )
+
+                    self.assert_stable_environment(
+                        environment
+                    )
+
+        for manager, gateway, signage in released_resources:
+
+            self.assert_released_signage_manager(
+                manager
+            )
+
+            self.assertIsNone(
+                gateway.signage
+            )
+
+            self.assertFalse(
+                signage.is_materialised
+            )
+
+        self.assertEqual(
+
+            environment.renderer.materialised_gateway_signage_count,
+
+            0
+        )
+
+
+    def test_manager_destruction_releases_resident_signage(self):
+
+        environment = self.manager.load_environment(
+            self.root_location
+        )
+
+        gateway = self.materialise_gateway_signage(
+            environment
+        )
+
+        signage = gateway.signage
+
+        manager = environment.renderer.gateway_signage_manager
+
+        self.manager.destroy()
+
+        self.assert_released_signage_manager(
+            manager
+        )
+
+        self.assertIsNone(
+            gateway.signage
+        )
+
+        self.assertFalse(
+            signage.is_materialised
+        )
+
+        self.assert_destroyed_environment(
+            environment
+        )
+
+        self.assertEqual(
+
+            self.root.getNumChildren(),
+
+            0
+        )
+
+
+class BatchedFileMixedEnvironmentIntegrationTests(
+    MixedEnvironmentIntegrationTests
+):
+
+    file_rendering_mode = FileRenderingMode.BATCHED
+
+
+class BatchedGatewayMixedEnvironmentIntegrationTests(
+    MixedEnvironmentIntegrationTests
+):
+
+    gateway_structure_rendering_mode = (
+        GatewayStructureRenderingMode.BATCHED
+    )
+
+
+class CombinedBatchedMixedEnvironmentIntegrationTests(
+    MixedEnvironmentIntegrationTests
+):
+
+    file_rendering_mode = FileRenderingMode.BATCHED
+
+    gateway_structure_rendering_mode = (
+        GatewayStructureRenderingMode.BATCHED
+    )
+
+
+class DynamicSignageMixedEnvironmentIntegrationTests(
+    DynamicGatewaySignageTestsMixin,
+    MixedEnvironmentIntegrationTests
+):
+
+    gateway_signage_rendering_mode = (
+        GatewaySignageRenderingMode.DYNAMIC
+    )
+
+
+class BatchedFileDynamicSignageMixedEnvironmentIntegrationTests(
+    DynamicGatewaySignageTestsMixin,
+    BatchedFileMixedEnvironmentIntegrationTests
+):
+
+    gateway_signage_rendering_mode = (
+        GatewaySignageRenderingMode.DYNAMIC
+    )
+
+
+class BatchedGatewayDynamicSignageMixedEnvironmentIntegrationTests(
+    DynamicGatewaySignageTestsMixin,
+    BatchedGatewayMixedEnvironmentIntegrationTests
+):
+
+    gateway_signage_rendering_mode = (
+        GatewaySignageRenderingMode.DYNAMIC
+    )
+
+
+class CombinedDynamicSignageMixedEnvironmentIntegrationTests(
+    DynamicGatewaySignageTestsMixin,
+    CombinedBatchedMixedEnvironmentIntegrationTests
+):
+
+    gateway_signage_rendering_mode = (
+        GatewaySignageRenderingMode.DYNAMIC
+    )
 
 
 if __name__ == "__main__":

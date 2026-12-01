@@ -1,4 +1,4 @@
-#     £DFileExplorer - An immersive 3D file exploer for Windows
+#     3DFileExplorer - An immersive 3D file explorer for Windows
 #     Copyright (C) 2026  Mark McCarron
 
 #     This program is free software: you can redistribute it and/or modify
@@ -49,6 +49,10 @@ class Environment:
 
         self.destroyed = False
 
+        self._destruction_started = False
+
+        self._renderer_destroyed = False
+
 
     @property
     def location(self):
@@ -57,7 +61,17 @@ class Environment:
 
 
     @property
+    def destruction_started(self):
+
+        return self._destruction_started
+
+
+    @property
     def is_materialised(self):
+
+        if self.destruction_started:
+
+            return False
 
         if self.destroyed:
 
@@ -119,12 +133,30 @@ class Environment:
 
             return
 
-        try:
+        self._destruction_started = True
+
+        # Hide the environment before releasing any of its
+        # resources. A partially destroyed environment must
+        # never become visible again.
+
+        if not self.container.isEmpty():
+
+            self.container.hide()
+
+        # Retain ownership of the renderer and container
+        # if renderer destruction fails.
+
+        if not self._renderer_destroyed:
 
             self.renderer.destroy()
 
-        finally:
+            self._renderer_destroyed = True
+
+        # If container removal fails, subsequent attempts
+        # only need to complete container removal.
+
+        if not self.container.isEmpty():
 
             self.container.removeNode()
 
-            self.destroyed = True
+        self.destroyed = True

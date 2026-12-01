@@ -1,4 +1,4 @@
-#     £DFileExplorer - An immersive 3D file exploer for Windows
+#     3DFileExplorer - An immersive 3D file explorer for Windows
 #     Copyright (C) 2026  Mark McCarron
 
 #     This program is free software: you can redistribute it and/or modify
@@ -31,8 +31,32 @@ class DirectoryGateway:
         heading=0.0,
         metadata=None,
         energy_properties=None,
-        animation_phase=0.0
+        animation_phase=0.0,
+        include_structure=True,
+        include_signage=True
     ):
+
+        if not isinstance(
+            include_structure,
+            bool
+        ):
+
+            raise ValueError(
+                "Include structure must be a boolean."
+            )
+
+        if not isinstance(
+            include_signage,
+            bool
+        ):
+
+            raise ValueError(
+                "Include signage must be a boolean."
+            )
+
+        self.include_structure = include_structure
+
+        self.include_signage = include_signage
 
         self.parent = parent
 
@@ -75,6 +99,39 @@ class DirectoryGateway:
         self.create()
 
 
+    @property
+    def is_materialised(self):
+
+        return (
+            self.node is not None
+            and not self.node.isEmpty()
+        )
+
+
+    @property
+    def has_signage_metadata(self):
+
+        return self.metadata is not None
+
+
+    @property
+    def is_signage_materialised(self):
+
+        return (
+            self.signage is not None
+            and self.signage.is_materialised
+        )
+
+
+    @property
+    def is_signage_visible(self):
+
+        return (
+            self.is_signage_materialised
+            and self.signage.is_visible
+        )
+
+
     def create(self):
 
         self.destroy()
@@ -83,21 +140,33 @@ class DirectoryGateway:
             "directory_gateway"
         )
 
-        self.node.setPos(
-            *self.position
-        )
+        try:
 
-        self.node.setH(
-            self.heading
-        )
+            self.node.setPos(
+                *self.position
+            )
 
-        self.create_pillars()
+            self.node.setH(
+                self.heading
+            )
 
-        self.create_header()
+            if self.include_structure:
 
-        self.create_signage()
+                self.create_pillars()
 
-        self.create_energy_field()
+                self.create_header()
+
+            if self.include_signage:
+
+                self.create_signage()
+
+            self.create_energy_field()
+
+        except Exception:
+
+            self.destroy()
+
+            raise
 
 
     def create_pillars(self):
@@ -139,15 +208,53 @@ class DirectoryGateway:
     
     def create_signage(self):
 
-        if self.metadata is None:
+        if not self.has_signage_metadata:
 
             return
+
+        if not self.is_materialised:
+
+            raise RuntimeError(
+                "Cannot create signage for an "
+                "unmaterialised gateway."
+            )
+
+        if self.is_signage_materialised:
+
+            return
+
+        self.destroy_signage()
 
         self.signage = GatewaySignage(
             parent=self.node,
             metadata=self.metadata,
             visual_properties=self.visual_properties
         )
+
+
+    def destroy_signage(self):
+
+        if self.signage is None:
+
+            return
+
+        self.signage.destroy()
+
+        self.signage = None
+
+
+    def show_signage(self):
+
+        if self.is_signage_materialised:
+
+            self.signage.show()
+
+
+    def hide_signage(self):
+
+        if self.is_signage_materialised:
+
+            self.signage.hide()
 
     
     def create_energy_field(self):
@@ -230,11 +337,7 @@ class DirectoryGateway:
 
         self.energy_field = None
 
-        if self.signage is not None:
-
-            self.signage.destroy()
-
-        self.signage = None
+        self.destroy_signage()
 
         components = (
             self.left_pillar,

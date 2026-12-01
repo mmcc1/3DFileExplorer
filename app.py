@@ -1,4 +1,4 @@
-#     £DFileExplorer - An immersive 3D file exploer for Windows
+#     3DFileExplorer - An immersive 3D file explorer for Windows
 #     Copyright (C) 2026  Mark McCarron
 
 #     This program is free software: you can redistribute it and/or modify
@@ -17,7 +17,7 @@
 import argparse
 
 import logging
-
+from time import monotonic
 from panda3d.core import WindowProperties
 
 from base_explorer_app import BaseExplorerApp
@@ -66,18 +66,114 @@ from navigation.environment_transition_controller import (
     EnvironmentTransitionController
 )
 
+from functools import partial
+
+from rendering.environment_renderer import EnvironmentRenderer
+
+from rendering.file_rendering_mode import FileRenderingMode
+
+from rendering.gateway_structure_rendering_mode import (
+    GatewayStructureRenderingMode
+)
+
+from rendering.gateway_signage_rendering_mode import (
+    GatewaySignageRenderingMode
+)
+
 
 class FileExplorerApp(BaseExplorerApp):
 
     def __init__(
         self,
         initial_directory=None,
-        include_drive_details=True
+        include_drive_details=True,
+        file_rendering_mode=FileRenderingMode.INDIVIDUAL,
+        gateway_structure_rendering_mode=(
+            GatewayStructureRenderingMode.INDIVIDUAL
+        ),
+        gateway_signage_rendering_mode=(
+            GatewaySignageRenderingMode.EAGER
+        ),
+        enable_dynamic_metadata=False
     ):
+
+        if not isinstance(
+            file_rendering_mode,
+            FileRenderingMode
+        ):
+
+            raise ValueError(
+                "Invalid file rendering mode."
+            )
+
+        if not isinstance(
+            gateway_structure_rendering_mode,
+            GatewayStructureRenderingMode
+        ):
+
+            raise ValueError(
+                "Invalid gateway structure rendering mode."
+            )
+
+        if not isinstance(
+            gateway_signage_rendering_mode,
+            GatewaySignageRenderingMode
+        ):
+
+            raise ValueError(
+                "Invalid gateway signage rendering mode."
+            )
+
+        if not isinstance(
+            enable_dynamic_metadata,
+            bool
+        ):
+
+            raise ValueError(
+                "Enable dynamic metadata must be a boolean."
+            )
+
+        if (
+
+            enable_dynamic_metadata
+
+            and file_rendering_mode != FileRenderingMode.BATCHED
+        ):
+
+            raise ValueError(
+                "Dynamic file metadata requires "
+                "batched file rendering."
+            )
 
         self.initial_directory = initial_directory
 
         self.include_drive_details = include_drive_details
+
+        self.file_rendering_mode = file_rendering_mode
+
+        self.gateway_structure_rendering_mode = (
+            gateway_structure_rendering_mode
+        )
+
+        self.gateway_signage_rendering_mode = (
+            gateway_signage_rendering_mode
+        )
+
+        self.gateway_signage_task_name = (
+            "gateway_signage_update"
+        )
+
+        self.gateway_signage_task_registered = False
+
+        self.enable_dynamic_metadata = (
+            enable_dynamic_metadata
+        )
+
+        self.file_metadata_task_name = (
+            "file_metadata_update"
+        )
+
+        self.file_metadata_task_registered = False
 
         self.environment_manager = None
 
@@ -90,6 +186,23 @@ class FileExplorerApp(BaseExplorerApp):
         )
 
         super().__init__()
+
+
+    @property
+    def uses_dynamic_gateway_signage(self):
+
+        return (
+
+            self.gateway_signage_rendering_mode
+
+            == GatewaySignageRenderingMode.DYNAMIC
+        )
+
+
+    @property
+    def uses_dynamic_file_metadata(self):
+
+        return self.enable_dynamic_metadata
 
 
     def create_initial_environment(self):
@@ -146,11 +259,32 @@ class FileExplorerApp(BaseExplorerApp):
             layout_engine=self.layout_engine
         )
 
+        renderer_factory = partial(
+
+            EnvironmentRenderer,
+
+            file_rendering_mode=self.file_rendering_mode,
+
+            gateway_structure_rendering_mode=(
+                self.gateway_structure_rendering_mode
+            ),
+
+            gateway_signage_rendering_mode=(
+                self.gateway_signage_rendering_mode
+            ),
+
+            enable_dynamic_metadata=(
+                self.enable_dynamic_metadata
+            )
+        )
+
         factory = DirectoryEnvironmentFactory(
 
             directory_enumerator=enumerator,
 
-            environment_builder=builder
+            environment_builder=builder,
+
+            renderer_factory=renderer_factory
         )
 
         return factory
@@ -240,6 +374,230 @@ class FileExplorerApp(BaseExplorerApp):
                 crossing_monitor=self.gateway_crossing_monitor
             )
         )
+
+
+    def register_application_events(self):
+
+        super().register_application_events()
+
+        self.register_gateway_signage_task()
+
+        self.register_file_metadata_task()
+
+
+    def register_gateway_signage_task(self):
+
+        if not self.uses_dynamic_gateway_signage:
+
+            return
+
+        if self.gateway_signage_task_registered:
+
+            return
+
+        # Record registration before adding the task so
+        # initialisation failure cleanup can remove it.
+
+        self.gateway_signage_task_registered = True
+
+        self.taskMgr.add(
+
+            self.update_gateway_signage_task,
+
+            self.gateway_signage_task_name,
+
+            sort=50
+        )
+
+    def update_gateway_signage_task(
+        self,
+        task
+    ):
+
+        if self.application_destroyed:
+
+            return task.done
+
+        self.update_active_gateway_signage(
+
+            current_time=monotonic()
+        )
+
+        return task.cont
+
+
+    def update_active_gateway_signage(
+        self,
+        current_time
+    ):
+
+        if self.application_destroyed:
+
+            return None
+
+        if not self.uses_dynamic_gateway_signage:
+
+            return None
+
+        manager = self.environment_manager
+
+        if manager is None:
+
+            return None
+
+        if manager.destroyed:
+
+            return None
+
+        if manager.replacement_in_progress:
+
+            return None
+
+        if not manager.has_active_environment:
+
+            return None
+
+        environment = manager.active_environment
+
+        if not environment.location.is_directory:
+
+            return None
+
+        if not environment.is_visible:
+
+            return None
+
+        renderer = environment.renderer
+
+        selection = renderer.update_gateway_signage(
+
+            camera=self.camera,
+
+            current_time=current_time
+        )
+
+        return selection
+
+
+    def remove_gateway_signage_task(self):
+
+        if not self.gateway_signage_task_registered:
+
+            return
+
+        self.taskMgr.remove(
+            self.gateway_signage_task_name
+        )
+
+        self.gateway_signage_task_registered = False
+
+
+    def register_file_metadata_task(self):
+
+        if not self.uses_dynamic_file_metadata:
+
+            return
+
+        if self.file_metadata_task_registered:
+
+            return
+
+        # Record registration before adding the task so
+        # initialisation failure cleanup can remove it.
+
+        self.file_metadata_task_registered = True
+
+        self.taskMgr.add(
+
+            self.update_file_metadata_task,
+
+            self.file_metadata_task_name,
+
+            sort=50
+        )
+
+
+    def update_file_metadata_task(
+        self,
+        task
+    ):
+
+        if self.application_destroyed:
+
+            return task.done
+
+        self.update_active_file_metadata(
+
+            current_time=monotonic()
+        )
+
+        return task.cont
+
+
+    def update_active_file_metadata(
+        self,
+        current_time
+    ):
+
+        if self.application_destroyed:
+
+            return None
+
+        if not self.uses_dynamic_file_metadata:
+
+            return None
+
+        manager = self.environment_manager
+
+        if manager is None:
+
+            return None
+
+        if manager.destroyed:
+
+            return None
+
+        if manager.replacement_in_progress:
+
+            return None
+
+        if not manager.has_active_environment:
+
+            return None
+
+        environment = manager.active_environment
+
+        if not environment.location.is_directory:
+
+            return None
+
+        if not environment.is_visible:
+
+            return None
+
+        renderer = environment.renderer
+
+        selection = renderer.update_file_metadata(
+
+            camera=self.camera,
+
+            current_time=current_time
+        )
+
+        return selection
+
+
+    def remove_file_metadata_task(self):
+
+        if not self.file_metadata_task_registered:
+
+            return
+
+        self.taskMgr.remove(
+            self.file_metadata_task_name
+        )
+
+        self.file_metadata_task_registered = False
 
 
     def get_directory_gateways(self):
@@ -564,30 +922,42 @@ class FileExplorerApp(BaseExplorerApp):
 
     def destroy_application_resources(self):
 
-        self.transition_controller = None
-
-        # Prevent inherited cleanup from destroying
-        # the manager-owned environment renderer.
-
-        self.environment_renderer = None
-
         try:
 
-            super().destroy_application_resources()
+            try:
+
+                self.remove_file_metadata_task()
+
+            finally:
+
+                self.remove_gateway_signage_task()
 
         finally:
 
-            self.drive_hub_layout_engine = None
+            self.transition_controller = None
 
-            if self.environment_manager is not None:
+            # Prevent inherited cleanup from destroying
+            # the manager-owned environment renderer.
 
-                try:
+            self.environment_renderer = None
 
-                    self.environment_manager.destroy()
+            try:
 
-                finally:
+                super().destroy_application_resources()
 
-                    self.environment_manager = None
+            finally:
+
+                self.drive_hub_layout_engine = None
+
+                if self.environment_manager is not None:
+
+                    try:
+
+                        self.environment_manager.destroy()
+
+                    finally:
+
+                        self.environment_manager = None
 
 
 def main():
@@ -632,7 +1002,103 @@ def main():
         )
     )
 
+    parser.add_argument(
+
+        "--batched",
+
+        action="store_true",
+
+        help=(
+
+            "Use batched file geometry for directory "
+
+            "environments. File metadata textures are "
+
+            "disabled unless --dynamic-metadata is specified."
+        )
+    )
+
+    parser.add_argument(
+
+        "--batched-gateways",
+
+        action="store_true",
+
+        help=(
+
+            "Use batched gateway structural geometry "
+
+            "for directory environments. Gateway signage "
+
+            "and energy fields remain individually rendered."
+        )
+    )
+
+    parser.add_argument(
+
+        "--dynamic-signage",
+
+        action="store_true",
+
+        help=(
+
+            "Materialise gateway signage according to "
+
+            "camera proximity in directory environments. "
+
+            "Drive hub signage remains eagerly materialised."
+        )
+    )
+
+    parser.add_argument(
+
+        "--dynamic-metadata",
+
+        action="store_true",
+
+        help=(
+
+            "Materialise file metadata according to "
+
+            "camera proximity in directory environments. "
+
+            "Requires --batched."
+        )
+    )
+
     arguments = parser.parse_args()
+
+    if arguments.dynamic_metadata and not arguments.batched:
+
+        parser.error(
+            "--dynamic-metadata requires --batched."
+        )
+
+    file_rendering_mode = FileRenderingMode.INDIVIDUAL
+
+    if arguments.batched:
+
+        file_rendering_mode = FileRenderingMode.BATCHED
+
+    gateway_structure_rendering_mode = (
+        GatewayStructureRenderingMode.INDIVIDUAL
+    )
+
+    gateway_signage_rendering_mode = (
+        GatewaySignageRenderingMode.EAGER
+    )
+
+    if arguments.dynamic_signage:
+
+        gateway_signage_rendering_mode = (
+            GatewaySignageRenderingMode.DYNAMIC
+        )
+
+    if arguments.batched_gateways:
+
+        gateway_structure_rendering_mode = (
+            GatewayStructureRenderingMode.BATCHED
+        )
 
     logging.basicConfig(
 
@@ -660,7 +1126,21 @@ def main():
 
             initial_directory=arguments.directory,
 
-            include_drive_details=not arguments.no_details
+            include_drive_details=not arguments.no_details,
+
+            file_rendering_mode=file_rendering_mode,
+
+            gateway_structure_rendering_mode=(
+                gateway_structure_rendering_mode
+            ),
+
+            gateway_signage_rendering_mode=(
+                gateway_signage_rendering_mode
+            ),
+
+            enable_dynamic_metadata=(
+                arguments.dynamic_metadata
+            )
         )
 
     except (

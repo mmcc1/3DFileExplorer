@@ -1,4 +1,4 @@
-#     £DFileExplorer - An immersive 3D file exploer for Windows
+#     3DFileExplorer - An immersive 3D file explorer for Windows
 #     Copyright (C) 2026  Mark McCarron
 
 #     This program is free software: you can redistribute it and/or modify
@@ -52,6 +52,10 @@ class EnvironmentManager:
         self.preparation_in_progress = False
 
         self.destroyed = False
+
+        self._destruction_started = False
+
+        self._retired_environments = []
 
         self.node = self.parent.attachNewNode(
             "environments"
@@ -107,7 +111,32 @@ class EnvironmentManager:
 
 
     @property
+    def destruction_started(self):
+
+        return self._destruction_started
+
+
+    @property
+    def retired_environment_count(self):
+
+        return len(
+            self._retired_environments
+        )
+
+
+    def get_retired_environments(self):
+
+        return tuple(
+            self._retired_environments
+        )
+
+
+    @property
     def has_active_environment(self):
+
+        if self.destruction_started:
+
+            return False
 
         environment = self.active_environment
 
@@ -166,6 +195,12 @@ class EnvironmentManager:
 
             raise RuntimeError(
                 "The environment manager has been destroyed."
+            )
+
+        if self.destruction_started:
+
+            raise RuntimeError(
+                "Environment manager destruction has started."
             )
 
 
@@ -282,6 +317,8 @@ class EnvironmentManager:
 
         try:
 
+            self.retry_retired_environments()
+
             replacement = self.create_environment(
                 location
             )
@@ -340,6 +377,17 @@ class EnvironmentManager:
 
             raise RuntimeError(
                 "Environment factory returned an existing environment."
+            )
+
+        if any(
+
+            environment is retired
+
+            for retired in self._retired_environments
+        ):
+
+            raise RuntimeError(
+                "Environment factory returned a retired environment."
             )
 
         if not isinstance(
@@ -514,6 +562,24 @@ class EnvironmentManager:
                 "Expected an environment."
             )
 
+        if replacement.destruction_started:
+
+            raise RuntimeError(
+                "Cannot activate an environment "
+                "whose destruction has started."
+            )
+
+        if any(
+
+            replacement is retired
+
+            for retired in self._retired_environments
+        ):
+
+            raise RuntimeError(
+                "Cannot activate a retired environment."
+            )
+
         previous = self.active_environment
 
         if replacement is previous:
@@ -570,15 +636,47 @@ class EnvironmentManager:
                     "Failed to restore the previous environment visibility."
                 )
 
+    
+    def retire_environment(
+        self,
+        environment
+    ):
+
+        if any(
+
+            environment is retired
+
+            for retired in self._retired_environments
+        ):
+
+            return
+
+        self._retired_environments.append(
+            environment
+        )
+
 
     def release_environment(
         self,
         environment
     ):
 
+        # Establish retained ownership before attempting
+        # destruction.
+
+        self.retire_environment(
+            environment
+        )
+
         try:
 
             environment.destroy()
+
+            if not environment.destroyed:
+
+                raise RuntimeError(
+                    "Environment destruction did not complete."
+                )
 
         except Exception:
 
@@ -588,6 +686,40 @@ class EnvironmentManager:
 
                 environment.location.display_name
             )
+
+            return False
+
+        self._retired_environments = [
+
+            retired
+
+            for retired in self._retired_environments
+
+            if retired is not environment
+        ]
+
+        return True
+
+
+    def retry_retired_environments(self):
+
+        environments = (
+            self.get_retired_environments()
+        )
+
+        released_count = 0
+
+        for environment in environments:
+
+            released = self.release_environment(
+                environment
+            )
+
+            if released:
+
+                released_count += 1
+
+        return released_count
 
 
     def get_directory_gateways(self):
@@ -615,7 +747,11 @@ class EnvironmentManager:
                 "Cannot destroy the manager during environment preparation."
             )
 
-        environments = []
+        self._destruction_started = True
+
+        # Transfer all remaining environment ownership
+        # into the retirement collection before clearing
+        # the active and replacement references.
 
         for environment in (
 
@@ -630,16 +766,7 @@ class EnvironmentManager:
 
                 continue
 
-            if any(
-
-                environment is existing
-
-                for existing in environments
-            ):
-
-                continue
-
-            environments.append(
+            self.retire_environment(
                 environment
             )
 
@@ -647,20 +774,21 @@ class EnvironmentManager:
 
         self.clear_replacement_state()
 
-        try:
+        self.retry_retired_environments()
 
-            for environment in environments:
+        if self.retired_environment_count > 0:
 
-                self.release_environment(
-                    environment
-                )
+            raise RuntimeError(
 
-        finally:
+                "Failed to destroy "
 
-            try:
+                f"{self.retired_environment_count} "
 
-                self.node.removeNode()
+                "environment(s)."
+            )
 
-            finally:
+        if not self.node.isEmpty():
 
-                self.destroyed = True
+            self.node.removeNode()
+
+        self.destroyed = True

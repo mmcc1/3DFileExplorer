@@ -1,4 +1,4 @@
-#     £DFileExplorer - An immersive 3D file exploer for Windows
+#     3DFileExplorer - An immersive 3D file explorer for Windows
 #     Copyright (C) 2026  Mark McCarron
 
 #     This program is free software: you can redistribute it and/or modify
@@ -77,6 +77,26 @@ class GatewaySignage:
         self.top_texture = None
 
         self.create()
+
+
+    @property
+    def is_materialised(self):
+
+        return (
+            self.node is not None
+            and not self.node.isEmpty()
+            and self.header_texture is not None
+            and self.top_texture is not None
+        )
+
+
+    @property
+    def is_visible(self):
+
+        return (
+            self.is_materialised
+            and not self.node.isHidden()
+        )
 
 
     def create(self):
@@ -287,6 +307,20 @@ class GatewaySignage:
             orientation=(0, -90, 0),
             texture=self.top_texture
         )
+
+
+    def show(self):
+
+        if self.is_materialised:
+
+            self.node.show()
+
+
+    def hide(self):
+
+        if self.is_materialised:
+
+            self.node.hide()
 
 
     def destroy(self):
